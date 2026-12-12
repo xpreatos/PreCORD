@@ -1025,7 +1025,6 @@ const serverMembers = [
       }
 
       if (cancelled) return;
-
       setFriends((profiles || []).map((profile) => ({
         id: profile.id,
         userId: profile.id,
@@ -5153,13 +5152,6 @@ uploadAvatar(file).then((url) => {
   {newProfileDescription.length}/100
 </div>
 
-            <label>TWÓJ STAŁY IDENTYFIKATOR</label>
-            <div className="profile-id-copy-row">
-              <input type="text" value={userTag} readOnly style={{ opacity: 0.65, cursor: "not-allowed" }} />
-              <button type="button" onClick={() => copyText(userTag, "Skopiowano identyfikator!")}>
-                <Copy size={15} />
-              </button>
-            </div>
 
             <div className="modal-actions">
               <button onClick={() => {
