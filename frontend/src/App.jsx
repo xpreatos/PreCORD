@@ -195,109 +195,7 @@ useEffect(() => {
   };
 }, [session?.user?.id]);
 
-useEffect(() => {
-  if (!session?.user?.id || !activeDmId) return;
 
-  const friend = friends.find((item) => item.tag === activeDmId);
-  if (!friend?.userId) return;
-
-  const userId = session.user.id;
-  const friendId = friend.userId;
-
-  let cancelled = false;
-
-  function mapDM(message) {
-    const isOwn = message.sender_id === userId;
-
-    return {
-      id: message.id,
-      name: isOwn ? username : friend.name,
-      isOwn,
-      time: new Date(message.created_at).toLocaleTimeString("pl-PL", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      createdAt: message.created_at,
-      text: message.text,
-      attachment: message.attachment,
-      replyTo: message.reply_to,
-    };
-  }
-
-  async function loadMessages() {
-    const { data, error } = await supabase
-      .from("direct_messages")
-      .select("*")
-      .or(
-        `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`
-      )
-      .order("created_at", { ascending: true });
-
-    if (error) {
-      console.error("Błąd pobierania DM:", error);
-      return;
-    }
-
-    if (cancelled) return;
-
-    const messages = (data || []).map(mapDM);
-
-    setDmConversations((previous) =>
-      previous.map((conversation) =>
-        conversation.id === activeDmId
-          ? { ...conversation, messages }
-          : conversation
-      )
-    );
-  }
-
-  loadMessages();
-
-  const channel = supabase
-    .channel(`dm-${userId}-${friendId}`)
-    .on(
-      "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "direct_messages",
-      },
-      (payload) => {
-        const message = payload.new;
-
-        const belongsToConversation =
-          (message.sender_id === userId && message.receiver_id === friendId) ||
-          (message.sender_id === friendId && message.receiver_id === userId);
-
-        if (!belongsToConversation) return;
-
-        const mappedMessage = mapDM(message);
-
-        setDmConversations((previous) =>
-          previous.map((conversation) => {
-            if (conversation.id !== activeDmId) return conversation;
-
-            const existing = (conversation.messages || []).some(
-              (item) => item.id === mappedMessage.id
-            );
-
-            if (existing) return conversation;
-
-            return {
-              ...conversation,
-              messages: [...(conversation.messages || []), mappedMessage],
-            };
-          })
-        );
-      }
-    )
-    .subscribe();
-
-  return () => {
-    cancelled = true;
-    supabase.removeChannel(channel);
-  };
-}, [session?.user?.id, activeDmId, friends]);
 
 
 
@@ -1146,6 +1044,110 @@ const serverMembers = [
       cancelled = true;
     };
   }, [session?.user?.id]);
+
+  useEffect(() => {
+  if (!session?.user?.id || !activeDmId) return;
+
+  const friend = friends.find((item) => item.tag === activeDmId);
+  if (!friend?.userId) return;
+
+  const userId = session.user.id;
+  const friendId = friend.userId;
+
+  let cancelled = false;
+
+  function mapDM(message) {
+    const isOwn = message.sender_id === userId;
+
+    return {
+      id: message.id,
+      name: isOwn ? username : friend.name,
+      isOwn,
+      time: new Date(message.created_at).toLocaleTimeString("pl-PL", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      createdAt: message.created_at,
+      text: message.text,
+      attachment: message.attachment,
+      replyTo: message.reply_to,
+    };
+  }
+
+  async function loadMessages() {
+    const { data, error } = await supabase
+      .from("direct_messages")
+      .select("*")
+      .or(
+        `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`
+      )
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      console.error("Błąd pobierania DM:", error);
+      return;
+    }
+
+    if (cancelled) return;
+
+    const messages = (data || []).map(mapDM);
+
+    setDmConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === activeDmId
+          ? { ...conversation, messages }
+          : conversation
+      )
+    );
+  }
+
+  loadMessages();
+
+  const channel = supabase
+    .channel(`dm-${userId}-${friendId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "INSERT",
+        schema: "public",
+        table: "direct_messages",
+      },
+      (payload) => {
+        const message = payload.new;
+
+        const belongsToConversation =
+          (message.sender_id === userId && message.receiver_id === friendId) ||
+          (message.sender_id === friendId && message.receiver_id === userId);
+
+        if (!belongsToConversation) return;
+
+        const mappedMessage = mapDM(message);
+
+        setDmConversations((previous) =>
+          previous.map((conversation) => {
+            if (conversation.id !== activeDmId) return conversation;
+
+            const existing = (conversation.messages || []).some(
+              (item) => item.id === mappedMessage.id
+            );
+
+            if (existing) return conversation;
+
+            return {
+              ...conversation,
+              messages: [...(conversation.messages || []), mappedMessage],
+            };
+          })
+        );
+      }
+    )
+    .subscribe();
+
+  return () => {
+    cancelled = true;
+    supabase.removeChannel(channel);
+  };
+}, [session?.user?.id, activeDmId, friends]);
 
 
   // WYSZUKIWANIE UŻYTKOWNIKÓW
