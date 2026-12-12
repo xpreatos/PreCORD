@@ -1086,22 +1086,23 @@ return () => {
   let cancelled = false;
 
   function mapDM(message) {
-    const isOwn = message.sender_id === userId;
+  const isOwn = message.sender_id === userId;
 
-    return {
-      id: message.id,
-      name: isOwn ? username : friend.name,
-      isOwn,
-      time: new Date(message.created_at).toLocaleTimeString("pl-PL", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      createdAt: message.created_at,
-      text: message.text,
-      attachment: message.attachment,
-      replyTo: message.reply_to,
-    };
-  }
+  return {
+    id: message.id,
+    name: isOwn ? username : friend.name,
+    isOwn,
+    avatar: isOwn ? avatar : friend.avatar,
+    time: new Date(message.created_at).toLocaleTimeString("pl-PL", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+    createdAt: message.created_at,
+    text: message.text,
+    attachment: message.attachment,
+    replyTo: message.reply_to,
+  };
+}
 
   async function loadMessages() {
     const { data, error } = await supabase
@@ -3775,11 +3776,22 @@ setStatusMenuOpen(false);
 
                   {filteredDMMessages.map((msg) => (
                     <div className={`message ${msg.isOwn ? "dm-own-message" : ""}`} key={msg.id} onContextMenu={(event) => openMessageContextMenu(event, msg, "dm")}>
-                      <div className="message-avatar">
-                        {msg.isOwn && avatar ? (
-                          <img src={avatar} alt="Avatar" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
-                        ) : msg.name.charAt(0).toUpperCase()}
-                      </div>
+<div className="message-avatar">
+  {msg.avatar ? (
+    <img
+      src={msg.avatar}
+      alt="Avatar"
+      style={{
+        width: "100%",
+        height: "100%",
+        borderRadius: "50%",
+        objectFit: "cover",
+      }}
+    />
+  ) : (
+    msg.name.charAt(0).toUpperCase()
+  )}
+</div>
                       <div className="message-content">
                         <div className="message-meta">
                           <strong>{msg.name}</strong>
