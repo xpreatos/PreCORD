@@ -1,0 +1,6647 @@
+import { useState, useRef, useEffect } from "react";
+import {
+  Settings, Copy, Plus, Hash, Send, Bell, Users, MessageCircle,
+  Pencil, Trash2, Search, Smile, X, UserPlus, Clock, Check,
+  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,
+} from "lucide-react";
+import "./App.css";
+import { MailCheck } from "lucide-react";
+import { supabase } from "./supabase";
+supabase.auth.getSession().then(({ error }) => {
+  if (error) {
+    console.error("Błąd połączenia z Supabase:", error);
+  } else {
+    console.log("PreCORD połączony z Supabase! 🚀");
+  }
+});
+
+
+
+
+const availableReactions = ["👍", "❤️", "😂", "🔥", "😮", "😢"];
+
+const defaultSettings = {
+  notifications: true,
+  friendRequests: true,
+  showOnlineStatus: true,
+  compactMode: false,
+  sound: false,
+};
+
+const statusLabels = {
+  online: "Dostępny",
+  away: "Zaraz wracam",
+  dnd: "Nie przeszkadzać",
+  invisible: "Niewidoczny",
+  offline: "Offline",
+};
+
+function loadStoredArray(key) {
+  try {
+    const saved = localStorage.getItem(key);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadStoredObject(key, fallback) {
+  try {
+    const saved = localStorage.getItem(key);
+    return saved ? { ...fallback, ...JSON.parse(saved) } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function loadDMConversations() {
+  return loadStoredArray("precord_dm_conversations")
+    .filter((conversation) =>
+      !["alex", "kacper", "michal"].includes(conversation.id) ||
+      Boolean(conversation.tag)
+    )
+    .map((conversation) => ({
+      ...conversation,
+      messages: Array.isArray(conversation.messages) ? conversation.messages : [],
+      muted: Boolean(conversation.muted),
+      unread: Boolean(conversation.unread),
+      status: conversation.status || "offline",
+    }));
+}
+
+function formatLastSeen(value) {
+  if (!value) return "Brak informacji o aktywności";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Brak informacji o aktywności";
+
+  const difference = Date.now() - date.getTime();
+  const minutes = Math.floor(difference / 60000);
+
+  if (minutes < 1) return "Ostatnio aktywny/a: przed chwilą";
+  if (minutes < 60) return `Ostatnio aktywny/a: ${minutes} min temu`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Ostatnio aktywny/a: ${hours} godz. temu`;
+
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "Ostatnio aktywny/a: wczoraj";
+  if (days < 7) return `Ostatnio aktywny/a: ${days} dni temu`;
+
+  return `Ostatnia aktywność: ${date.toLocaleDateString("pl-PL")}`;
+}
+
+function createId() {
+  return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export default function App() {
+  const [session, setSession] = useState(null);
+  const [onlineUserIds, setOnlineUserIds] = useState([]);
+const [authLoading, setAuthLoading] = useState(true);
+const [profileLoaded, setProfileLoaded] = useState(false);
+const [databaseMembers, setDatabaseMembers] = useState([]);
+const [databaseChannels, setDatabaseChannels] = useState([]);
+const [databaseMessages, setDatabaseMessages] = useState([]);
+const [authEmail, setAuthEmail] = useState("");
+const [authPassword, setAuthPassword] = useState("");
+const [isRegistering, setIsRegistering] = useState(false);
+const [authError, setAuthError] = useState("");
+const [authSuccess, setAuthSuccess] = useState("");
+useEffect(() => {
+  supabase.auth.getSession().then(({ data, error }) => {
+    if (error) {
+      console.error("Błąd pobierania sesji:", error);
+    }
+
+    setSession(data?.session ?? null);
+    setAuthLoading(false);
+  });
+
+  const {
+    data: { subscription },
+  } = supabase.auth.onAuthStateChange((_event, session) => {
+    setSession(session);
+  });
+
+  return () => subscription.unsubscribe();
+}, []);
+
+useEffect(() => {
+  if (!session?.user?.id) {
+    setOnlineUserIds([]);
+    return;
+  }
+
+  const presenceChannel = supabase.channel("precord-online-users", {
+    config: {
+      presence: {
+        key: session.user.id,
+      },
+    },
+  });
+
+  const updateOnlineUsers = () => {
+    const presenceState = presenceChannel.presenceState();
+    setOnlineUserIds(Object.keys(presenceState));
+  };
+
+  presenceChannel
+    .on("presence", { event: "sync" }, updateOnlineUsers)
+    .on("presence", { event: "join" }, updateOnlineUsers)
+    .on("presence", { event: "leave" }, updateOnlineUsers)
+    .subscribe(async (status) => {
+      if (status === "SUBSCRIBED") {
+        await presenceChannel.track({
+          user_id: session.user.id,
+        });
+      }
+    });
+
+  return () => {
+    supabase.removeChannel(presenceChannel);
+  };
+}, [session?.user?.id]);
+
+
+
+
+
+
+  const [kickedMembers, setKickedMembers] = useState({});
+const [mutedMembers, setMutedMembers] = useState(() => {
+  try {
+    const saved =
+      JSON.parse(localStorage.getItem("precord_muted_members")) || {};
+
+    return Object.fromEntries(
+      Object.entries(saved).map(([serverId, members]) => [
+        serverId,
+        (members || []).map((item) =>
+          typeof item === "string"
+            ? { id: item, until: null }
+            : item
+        ),
+      ])
+    );
+  } catch {
+    return {};
+  }
+});
+const [bannedMembers, setBannedMembers] = useState(() => {
+  try {
+    const saved =
+      JSON.parse(localStorage.getItem("precord_banned_members")) || {};
+
+    return Object.fromEntries(
+      Object.entries(saved).map(([serverId, members]) => [
+        serverId,
+        (members || []).map((item) =>
+          typeof item === "string"
+            ? { id: item, until: null }
+            : item
+        ),
+      ])
+    );
+  } catch {
+    return {};
+  }
+});
+const [blockedUsers, setBlockedUsers] = useState(() => {
+  try {
+    return JSON.parse(localStorage.getItem("precord_blocked_users")) || [];
+  } catch {
+    return [];
+  }
+});
+const [banConfirmMember, setBanConfirmMember] = useState(null);
+const [banDuration, setBanDuration] = useState("300000");
+const [kickConfirmMember, setKickConfirmMember] = useState(null);
+const [muteConfirmMember, setMuteConfirmMember] = useState(null);
+const [muteDuration, setMuteDuration] = useState("300000");
+useEffect(() => {
+  localStorage.setItem(
+    "precord_banned_members",
+    JSON.stringify(bannedMembers)
+  );
+}, [bannedMembers]);
+useEffect(() => {
+  const cleanupExpiredBans = () => {
+    setBannedMembers((previous) => {
+      const now = Date.now();
+      let changed = false;
+      const updated = { ...previous };
+
+      Object.entries(previous).forEach(([serverId, members]) => {
+        const activeMembers = (members || []).filter(
+          (item) => item.until === null || item.until > now
+        );
+
+        if (activeMembers.length !== (members || []).length) {
+          updated[serverId] = activeMembers;
+          changed = true;
+        }
+      });
+
+      return changed ? updated : previous;
+    });
+  };
+
+  cleanupExpiredBans();
+
+  const interval = setInterval(cleanupExpiredBans, 10000);
+
+  return () => clearInterval(interval);
+}, []);
+useEffect(() => {
+  localStorage.setItem(
+    "precord_blocked_users",
+    JSON.stringify(blockedUsers)
+  );
+}, [blockedUsers]);
+useEffect(() => {
+  localStorage.setItem(
+    "precord_muted_members",
+    JSON.stringify(mutedMembers)
+  );
+}, [mutedMembers]);
+useEffect(() => {
+  const cleanupExpiredMutes = () => {
+    setMutedMembers((previous) => {
+      const now = Date.now();
+      let changed = false;
+      const updated = { ...previous };
+
+      Object.entries(previous).forEach(([serverId, members]) => {
+        const activeMembers = (members || []).filter(
+          (item) =>
+            typeof item === "string" ||
+            item.until === null ||
+            item.until > now
+        );
+
+        if (activeMembers.length !== (members || []).length) {
+          updated[serverId] = activeMembers;
+          changed = true;
+        }
+      });
+
+      return changed ? updated : previous;
+    });
+  };
+
+  cleanupExpiredMutes();
+
+  const interval = setInterval(cleanupExpiredMutes, 10000);
+
+  return () => clearInterval(interval);
+}, []);
+  const [currentUserId] = useState(() => {
+    let id = localStorage.getItem("precord_user_id");
+
+    if (!id) {
+      id = createId();
+      localStorage.setItem("precord_user_id", id);
+    }
+
+    return id;
+  });
+
+
+
+
+      
+  // SERWERY
+  const [servers, setServers] = useState(() => {
+  const savedServers = loadStoredArray("precord_servers");
+
+  return savedServers.map((server) =>
+    server.ownerId === "olek"
+      ? { ...server, ownerId: currentUserId }
+      : server
+  );
+});
+
+useEffect(() => {
+  if (!session?.user?.id) return;
+
+  async function loadServers() {
+    const { data: memberships, error: membershipError } = await supabase
+      .from("server_members")
+      .select("server_id")
+      .eq("user_id", session.user.id);
+
+
+if (membershipError) {
+  console.error("Błąd pobierania członkostwa:", membershipError);
+  showToast(membershipError.message, "error");
+  return;
+}
+
+
+    const serverIds = (memberships || []).map((item) => item.server_id);
+    console.log("MOJE SERVER IDS:", serverIds);
+console.log("MOJA SESJA:", session.user.id);
+
+    if (serverIds.length === 0) {
+      setServers([]);
+      setActiveServerId("");
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("servers")
+      .select("*")
+      .in("id", serverIds)
+      .order("created_at", { ascending: true });
+console.log("POBRANE SERWERY:", data);
+console.log("BŁĄD SERWERÓW:", error);
+    if (error) {
+      console.error("Błąd pobierania serwerów:", error);
+      showToast("Nie udało się pobrać serwerów.", "error");
+      return;
+    }
+const { data: channelData, error: channelError } = await supabase
+  .from("server_channels")
+  .select("server_id, name")
+  .in("server_id", serverIds);
+
+if (channelError) {
+  console.error("Błąd pobierania kanałów:", channelError);
+  showToast("Nie udało się pobrać kanałów.", "error");
+  return;
+}
+
+const channelsByServer = {};
+
+(channelData || []).forEach((channel) => {
+  if (!channelsByServer[channel.server_id]) {
+    channelsByServer[channel.server_id] = [];
+  }
+
+  channelsByServer[channel.server_id].push(channel.name);
+});
+
+
+const { data: roleData, error: roleError } = await supabase
+  .from("server_roles")
+  .select("id, server_id, name, color, permissions")
+  .in("server_id", serverIds);
+
+if (roleError) {
+  console.error("Błąd pobierania ról:", roleError);
+  showToast("Nie udało się pobrać ról.", "error");
+  return;
+}
+
+const { data: memberRoleData, error: memberRoleError } = await supabase
+  .from("server_member_roles")
+  .select("server_id, role_id, user_id")
+  .in("server_id", serverIds);
+
+if (memberRoleError) {
+  console.error("Błąd pobierania przypisanych ról:", memberRoleError);
+  showToast("Nie udało się pobrać przypisanych ról.", "error");
+  return;
+}
+
+const rolesByServer = {};
+const memberRolesByServer = {};
+
+(roleData || []).forEach((role) => {
+  if (!rolesByServer[role.server_id]) {
+    rolesByServer[role.server_id] = [];
+  }
+
+  rolesByServer[role.server_id].push({
+    id: role.id,
+    name: role.name,
+    color: role.color,
+    permissions: role.permissions || {},
+  });
+});
+
+(memberRoleData || []).forEach((item) => {
+  if (!memberRolesByServer[item.server_id]) {
+    memberRolesByServer[item.server_id] = {};
+  }
+
+  if (!memberRolesByServer[item.server_id][item.user_id]) {
+    memberRolesByServer[item.server_id][item.user_id] = [];
+  }
+
+  memberRolesByServer[item.server_id][item.user_id].push(item.role_id);
+});
+
+
+
+
+setServers((previous) => {
+  const loadedServers = (data || []).map((item) => {
+    const existing = previous.find(
+      (server) => server.id === item.id
+    );
+
+    return {
+      ...(existing || {}),
+      id: item.id,
+      ownerId: item.owner_id,
+      name: item.name,
+      description: item.description || "",
+      icon: item.icon || "🌐",
+      channels: channelsByServer[item.id]?.length
+  ? channelsByServer[item.id]
+  : ["ogólny"],
+      categories: existing?.categories || [],
+      channelMessages: existing?.channelMessages || { ogólny: [] },
+      createdAt: item.created_at,
+      invites: existing?.invites || [],
+roles: rolesByServer[item.id] || [],
+memberRoles: memberRolesByServer[item.id] || {},
+    };
+  });
+
+  setActiveServerId((currentId) =>
+    loadedServers.some((server) => server.id === currentId)
+      ? currentId
+      : loadedServers[0]?.id || ""
+  );
+
+  return loadedServers;
+});
+
+  }
+
+  loadServers();
+}, [session]);
+
+
+
+
+
+
+
+  const [activeServerId, setActiveServerId] = useState(
+    () => localStorage.getItem("precord_active_server") || ""
+  );
+
+  const activeServer = servers.find((server) => server.id === activeServerId) || null;
+  
+  const channels = activeServer?.channels || [];
+  const channelMessages = activeServer?.channelMessages || {};
+
+  const [activeChannel, setActiveChannel] = useState(
+    () => localStorage.getItem("precord_active_channel") || ""
+  );
+  
+useEffect(() => {
+  if (!session?.user?.id || !activeServerId) {
+    setDatabaseChannels([]);
+    return;
+  }
+
+  async function loadChannels() {
+    const { data, error } = await supabase
+      .from("server_channels")
+      .select("id, server_id, name")
+      .eq("server_id", activeServerId);
+
+    if (error) {
+      console.error("Błąd pobierania kanałów:", error);
+      return;
+    }
+
+    setDatabaseChannels(data || []);
+    console.log("Kanały pobrane z Supabase:", data);
+  }
+
+  loadChannels();
+}, [session, activeServerId]);
+
+
+
+useEffect(() => {
+  if (!session?.user?.id || !activeServerId || !activeChannel) {
+    setDatabaseMessages([]);
+    return;
+  }
+
+  const databaseChannel = databaseChannels.find(
+    (channel) => channel.name === activeChannel
+  );
+
+  if (!databaseChannel) return;
+
+  async function loadMessages() {
+    const { data, error } = await supabase
+      .from("server_messages")
+      .select("*")
+      .eq("server_id", activeServerId)
+      .eq("channel_id", databaseChannel.id)
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      console.error("Błąd pobierania wiadomości:", error);
+      showToast("Nie udało się pobrać wiadomości.", "error");
+      return;
+    }
+
+    setDatabaseMessages(data || []);
+  }
+
+  loadMessages();
+
+  console.log("NASŁUCHUJĘ KANAŁU:", {
+    serverId: activeServerId,
+    channelId: databaseChannel.id,
+    channelName: activeChannel,
+  });
+
+  const messagesChannel = supabase
+    .channel(`messages-${databaseChannel.id}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "INSERT",
+        schema: "public",
+        table: "server_messages",
+      },
+      (payload) => {
+        console.log("NOWA WIADOMOŚĆ REALTIME:", payload.new);
+
+        setDatabaseMessages((previous) => {
+          if (previous.some((message) => message.id === payload.new.id)) {
+            return previous;
+          }
+
+          return [...previous, payload.new];
+        });
+      }
+    )
+    .subscribe((status) => {
+      console.log("STATUS REALTIME:", status);
+    });
+
+  return () => {
+    supabase.removeChannel(messagesChannel);
+  };
+}, [session, activeServerId, activeChannel, databaseChannels]);
+
+
+
+const [activeNavigation, setActiveNavigation] = useState(
+  () => localStorage.getItem("precord_active_navigation") || "precord"
+);
+
+
+// PROFILE I USTAWIENIA
+const [profileViewUser, setProfileViewUser] = useState(null);
+const [settingsOpen, setSettingsOpen] = useState(false);
+const [settings, setSettings] = useState(() =>
+  loadStoredObject("precord_settings", defaultSettings)
+);
+const [newRoleName, setNewRoleName] = useState("");
+const [selectedMember, setSelectedMember] = useState(null);
+const [showMemberRoles, setShowMemberRoles] = useState(false);
+const [selectedRoleId, setSelectedRoleId] = useState(null);
+const [selectedMemberForRoles, setSelectedMemberForRoles] = useState(null);
+const [showMemberRolePicker, setShowMemberRolePicker] = useState(false);
+const [memberRoleSearch, setMemberRoleSearch] = useState("");
+const [newRoleColor, setNewRoleColor] = useState("#ffad46");
+
+
+
+const createCategory = () => {
+  if (!hasServerPermission("manageChannels")) {
+    showToast("Nie masz uprawnień do zarządzania kanałami!", "error");
+    return;
+  }
+
+  const name = window.prompt("Podaj nazwę kategorii:");
+  if (!name?.trim()) return;
+
+  const normalizedName = name.trim();
+
+  if (
+    (activeServer?.categories || []).some(
+      (category) =>
+        category.name.toLowerCase() === normalizedName.toLowerCase()
+    )
+  ) {
+    showToast("Kategoria o takiej nazwie już istnieje!", "error");
+    return;
+  }
+
+  setCategories((previous) => [
+    ...previous,
+    {
+      id: createId(),
+      name: normalizedName,
+      channels: [],
+    },
+  ]);
+};
+
+
+
+
+
+const renameCategory = (categoryId) => {
+  if (!hasServerPermission("manageChannels")) {
+   showToast("Nie masz uprawnień do zarządzania kanałami!", "error");
+    return;
+  }
+
+  const category = (activeServer?.categories || []).find(
+    (item) => item.id === categoryId
+  );
+
+  if (!category) return;
+
+  setEditingCategoryId(categoryId);
+  setEditingCategoryName(category.name);
+  setRenameCategoryOpen(true);
+};
+
+const deleteCategory = (categoryId) => {
+  if (!hasServerPermission("manageChannels")) {
+    showToast("Nie masz uprawnień do zarządzania kanałami!", "error");
+    return;
+  }
+
+  const category = (activeServer?.categories || []).find(
+    (item) => item.id === categoryId
+  );
+
+  if (!category) return;
+
+  setEditingCategoryId(categoryId);
+  setEditingCategoryName(category.name);
+  setDeleteCategoryOpen(true);
+};
+
+
+const saveCategoryName = () => {
+  if (!hasServerPermission("manageChannels")) return;
+
+  const name = editingCategoryName.trim();
+  if (!name) return;
+
+  setCategories((previous) =>
+    previous.map((item) =>
+      item.id === editingCategoryId
+        ? { ...item, name }
+        : item
+    )
+  );
+
+  setRenameCategoryOpen(false);
+  setEditingCategoryId(null);
+  setEditingCategoryName("");
+};
+
+const confirmDeleteCategory = () => {
+  if (!hasServerPermission("manageChannels")) {
+  showToast("Nie masz uprawnień do usuwania kategorii!", "error");
+  return;
+}
+
+  setCategories((previous) =>
+    previous.filter((item) => item.id !== editingCategoryId)
+  );
+
+  setDeleteCategoryOpen(false);
+  setEditingCategoryId(null);
+  setEditingCategoryName("");
+};
+
+const moveChannelToCategory = (channelName, categoryId) => {
+  if (!hasServerPermission("manageChannels")) {
+    showToast("Nie masz uprawnień do zarządzania kanałami!", "error");
+    return;
+  }
+
+  setCategories((previous) =>
+    previous.map((category) => ({
+      ...category,
+      channels:
+        category.id === categoryId
+          ? [
+              ...category.channels.filter((name) => name !== channelName),
+              channelName,
+            ]
+          : category.channels.filter((name) => name !== channelName),
+    }))
+  );
+};
+
+function setChannelMessages(updater) {
+  setServers((previous) =>
+    previous.map((server) => {
+      if (server.id !== activeServerId) return server;
+
+      const next = typeof updater === "function"
+        ? updater(server.channelMessages || {})
+        : updater;
+
+      return { ...server, channelMessages: next };
+    })
+  );
+}
+
+// KONTO I PROFIL
+const [username, setUsername] = useState(
+  () => localStorage.getItem("precord_username") || "Olek"
+);
+const [userTag] = useState("@olek_4821");
+const [uniqueUsername, setUniqueUsername] = useState(
+  () => localStorage.getItem("precord_unique_username") || "olek"
+);
+const [profileDescription, setProfileDescription] = useState(
+  () => localStorage.getItem("precord_description") || "Tworzę PreCORD 🚀"
+);
+const [avatar, setAvatar] = useState(
+  () => localStorage.getItem("precord_avatar") || ""
+);
+const [userStatus, setUserStatus] = useState(
+  () => localStorage.getItem("precord_status") || "online"
+);
+const [permissionMessage, setPermissionMessage] = useState("");
+const [toast, setToast] = useState(null);
+
+function showToast(message, type = "success") {
+  setToast({ message, type });
+
+  setTimeout(() => {
+    setToast(null);
+  }, 3000);
+}
+
+useEffect(() => {
+  if (!session?.user?.id) return;
+
+  async function loadProfile() {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("username, display_name, description, avatar_url, status")
+      .eq("id", session.user.id)
+      .maybeSingle();
+
+    if (error) {
+      console.error("Błąd pobierania profilu:", error);
+      showToast("Nie udało się pobrać profilu.", "error");
+      return;
+    }
+
+    if (!data) {
+  setProfileLoaded(true);
+  return;
+}
+
+    setUniqueUsername(data.username || "olek");
+    setUsername(data.display_name || "Nowy użytkownik");
+    setProfileDescription(data.description || "");
+    setAvatar(data.avatar_url || "");
+    setUserStatus(data.status || "online");
+    setProfileLoaded(true);
+  }
+
+  loadProfile();
+}, [session]);
+
+useEffect(() => {
+  if (!session?.user?.id) return;
+
+  async function loadDatabaseMembers() {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("id, username, display_name, avatar_url, status");
+
+    if (error) {
+      console.error("Błąd pobierania członków:", error);
+      showToast("Nie udało się pobrać członków.", "error");
+      return;
+    }
+
+    setDatabaseMembers(
+      (data || []).map((profile) => ({
+        id: profile.id,
+        name: profile.display_name || "Nowy użytkownik",
+        uniqueUsername: profile.username || "",
+        avatar: profile.avatar_url || "",
+        status: profile.status || "offline",
+      }))
+    );
+  }
+
+  loadDatabaseMembers();
+
+  const channel = supabase
+    .channel("profiles-changes")
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "profiles",
+      },
+      () => {
+        loadDatabaseMembers();
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}, [session]);
+
+
+
+
+
+
+
+const currentUser = {
+  id: session?.user?.id || currentUserId,
+  name: username,
+  uniqueUsername: uniqueUsername,
+  avatar: avatar || "",
+  status: userStatus,
+};
+
+
+const serverMembers = [
+  ...databaseMembers.filter(
+    (member) =>
+      member.id !== session?.user?.id &&
+      !(kickedMembers[activeServerId] || []).includes(member.id) &&
+      !(bannedMembers[activeServerId] || []).some(
+        (item) =>
+          item.id === member.id &&
+          (item.until === null || item.until > Date.now())
+      )
+  ),
+  currentUser,
+].filter(
+  (member) =>
+    !(kickedMembers[activeServerId] || []).includes(member.id) &&
+    !(bannedMembers[activeServerId] || []).some(
+      (item) =>
+        item.id === member.id &&
+        (item.until === null || item.until > Date.now())
+    )
+);
+
+
+
+  // WIADOMOŚCI PRYWATNE
+  const [dmConversations, setDmConversations] = useState(loadDMConversations);
+  const [activeDmId, setActiveDmId] = useState(
+    () => localStorage.getItem("precord_active_dm") || ""
+  );
+  const [dmMessage, setDmMessage] = useState("");
+  const [dmSearchQuery, setDmSearchQuery] = useState("");
+  const [dmMessageSearch, setDmMessageSearch] = useState("");
+  const [pendingAttachment, setPendingAttachment] = useState(null);
+
+  // ZNAJOMI I ZAPROSZENIA
+  const [friends, setFriends] = useState(() => loadStoredArray("precord_friends"));
+  const [friendRequests, setFriendRequests] = useState(
+    () => loadStoredArray("precord_friend_requests")
+  );
+  const [receivedFriendRequests, setReceivedFriendRequests] = useState(
+    () => loadStoredArray("precord_received_friend_requests")
+  );
+  const [friendsTab, setFriendsTab] = useState("friends");
+
+  // WYSZUKIWANIE UŻYTKOWNIKÓW
+  const [newDMOpen, setNewDMOpen] = useState(false);
+  const [dmUserSearch, setDmUserSearch] = useState("");
+  const [userLookupResult, setUserLookupResult] = useState(null);
+  const [friendRequestMessage, setFriendRequestMessage] = useState("");
+  const [friendRequestError, setFriendRequestError] = useState("");
+
+
+
+  // OKNA I MENU
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [createChannelOpen, setCreateChannelOpen] = useState(false);
+  const [renameCategoryOpen, setRenameCategoryOpen] = useState(false);
+  const [deleteCategoryOpen, setDeleteCategoryOpen] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [editingCategoryName, setEditingCategoryName] = useState("");
+  const [newChannelName, setNewChannelName] = useState("");
+  const [newChannelCategoryId, setNewChannelCategoryId] = useState(null);
+  const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newUsername, setNewUsername] = useState(username);
+  const [newProfileDescription, setNewProfileDescription] = useState(profileDescription);
+  const [newAvatar, setNewAvatar] = useState("");
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const [channelMenu, setChannelMenu] = useState(null);
+  const [renameChannel, setRenameChannel] = useState(null);
+  const [deleteChannelConfirm, setDeleteChannelConfirm] = useState(null);
+  const [deleteDMConfirm, setDeleteDMConfirm] = useState(null);
+  const [reactionPickerOpen, setReactionPickerOpen] = useState(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [chatNotificationsOpen, setChatNotificationsOpen] = useState(false);
+
+  // NOWE OKNA SERWERÓW
+  const [createServerOpen, setCreateServerOpen] = useState(false);
+  const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
+  const [deleteServerConfirm, setDeleteServerConfirm] = useState(false);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [generatedInvite, setGeneratedInvite] = useState("");
+  const [pendingInviteCode, setPendingInviteCode] = useState(() => {
+  const match = window.location.pathname.match(/^\/invite\/([^/]+)$/);
+  return match ? match[1] : "";
+});
+  const [newServerName, setNewServerName] = useState("");
+  const [newServerDescription, setNewServerDescription] = useState("");
+  const [newServerIcon, setNewServerIcon] = useState("/precord-logo.png");
+  const [editingServerName, setEditingServerName] = useState("");
+  const [editingServerDescription, setEditingServerDescription] = useState("");
+  const [editingServerIcon, setEditingServerIcon] = useState("/precord-logo.png");
+  const [activeServerSettingsTab, setActiveServerSettingsTab] = useState("general");
+  const [serverEmojis, setServerEmojis] = useState(() => {
+  try {
+    return JSON.parse(localStorage.getItem("precord_server_emojis")) || {};
+  } catch {
+    return {};
+  }
+});
+
+const [newServerEmojiName, setNewServerEmojiName] = useState("");
+const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
+
+  // MENU WIADOMOŚCI, ODPOWIEDZI I ZAŁĄCZNIKI
+  const [messageContextMenu, setMessageContextMenu] = useState(null);
+  const [channelReplyTo, setChannelReplyTo] = useState(null);
+  const [dmReplyTo, setDmReplyTo] = useState(null);
+  const attachmentInputRef = useRef(null);
+
+  // WIADOMOŚCI NA KANAŁACH
+  const [message, setMessage] = useState("");
+  const [mentionQuery, setMentionQuery] = useState(null);
+  const [editingMessageId, setEditingMessageId] = useState(null);
+  const [editedMessageText, setEditedMessageText] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  const profileRef = useRef(null);
+  const channelMenuRef = useRef(null);
+  const notificationsRef = useRef(null);
+  const chatNotificationsRef = useRef(null);
+
+  const activeDM = dmConversations.find((item) => item.id === activeDmId);
+
+  const statusOptions = [
+    { id: "online", name: "Dostępny", color: "#3ed58b" },
+    { id: "away", name: "Zaraz wracam", color: "#e9aa38" },
+    { id: "dnd", name: "Nie przeszkadzać", color: "#ff4545" },
+    { id: "invisible", name: "Niewidoczny", color: "#777777" },
+  ];
+
+const searchResults = Object.entries(channelMessages)
+  .flatMap(([channel, messages]) =>
+    (messages || [])
+      .filter((msg) =>
+        (msg.text || "")
+          .toLowerCase()
+          .includes(searchQuery.trim().toLowerCase())
+      )
+      .map((msg) => ({ ...msg, channel }))
+  );
+
+  const unreadDMCount = dmConversations.filter(
+    (conversation) => conversation.unread && !conversation.muted
+  ).length;
+
+  const notificationCount = settings.notifications
+    ? receivedFriendRequests.length + unreadDMCount
+    : 0;
+
+  const sortedFriends = [...friends].sort((a, b) => {
+    const order = { online: 0, away: 1, dnd: 2, invisible: 3, offline: 4 };
+    return (order[a.status || "offline"] ?? 4) - (order[b.status || "offline"] ?? 4);
+  });
+
+  const filteredConversations = dmConversations.filter((conversation) => {
+    const query = dmSearchQuery.trim().toLowerCase();
+    if (!query) return true;
+    const nameMatches = (conversation.name || "").toLowerCase().includes(query);
+    const tagMatches = (conversation.tag || "").toLowerCase().includes(query);
+    const messageMatches = (conversation.messages || []).some((msg) =>
+      (msg.text || "").toLowerCase().includes(query)
+    );
+    return nameMatches || tagMatches || messageMatches;
+  });
+
+  const filteredDMMessages = (activeDM?.messages || []).filter((msg) =>
+    (msg.text || "").toLowerCase().includes(dmMessageSearch.trim().toLowerCase())
+  );
+
+  // ZAPIS DANYCH
+  useEffect(() => {
+  if (!session?.user?.id || !profileLoaded) return;
+
+  async function saveProfile() {
+    const { error } = await supabase
+      .from("profiles")
+      .update({
+        username: uniqueUsername,
+        display_name: username,
+        description: profileDescription,
+        avatar_url: avatar,
+        status: userStatus,
+      })
+      .eq("id", session.user.id);
+
+    if (error) {
+      console.error("Błąd zapisywania profilu:", error);
+      showToast("Nie udało się zapisać profilu w bazie.", "error");
+    }
+  }
+
+  saveProfile();
+}, [
+  session,
+  profileLoaded,
+  uniqueUsername,
+  username,
+  profileDescription,
+  avatar,
+  userStatus,
+]);
+  useEffect(() => localStorage.setItem("precord_servers", JSON.stringify(servers)), [servers]);
+  useEffect(() => localStorage.setItem("precord_active_server", activeServerId), [activeServerId]);
+  useEffect(() => localStorage.setItem("precord_active_channel", activeChannel), [activeChannel]);
+  useEffect(() => localStorage.setItem("precord_username", username), [username]);
+  useEffect(() => localStorage.setItem("precord_description", profileDescription), [profileDescription]);
+  useEffect(() => localStorage.setItem("precord_status", userStatus), [userStatus]);
+  useEffect(() => localStorage.setItem("precord_active_navigation", activeNavigation), [activeNavigation]);
+  useEffect(() => localStorage.setItem("precord_active_dm", activeDmId), [activeDmId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("precord_avatar", avatar);
+    } catch {
+      showToast("Avatar jest zbyt duży, aby zapisać go w przeglądarce.", "error");
+    }
+  }, [avatar]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("precord_dm_conversations", JSON.stringify(dmConversations));
+    } catch {
+      showToast("Nie udało się zapisać rozmów prywatnych.", "error");
+    }
+  }, [dmConversations]);
+
+
+
+  
+useEffect(() => {
+  if (!pendingInviteCode || !session?.user?.id) return;
+
+  async function joinServerByInvite() {
+    const { data: invite, error: inviteError } = await supabase
+      .from("server_invites")
+      .select("id, server_id, code")
+      .eq("code", pendingInviteCode)
+      .maybeSingle();
+
+    if (inviteError || !invite) {
+      console.error("Błąd wyszukiwania zaproszenia:", inviteError);
+      showToast("Nie znaleziono takiego zaproszenia.", "error");
+      setPendingInviteCode("");
+      return;
+    }
+
+    const { error: joinError } = await supabase
+      .from("server_members")
+      .insert({
+        server_id: invite.server_id,
+        user_id: session.user.id,
+      });
+
+    if (joinError && joinError.code !== "23505") {
+      console.error("Błąd dołączania do serwera:", joinError);
+      showToast("Nie udało się dołączyć do serwera: " + joinError.message, "error");
+      setPendingInviteCode("");
+      return;
+    }
+
+await loadServers();
+
+    showToast("Dołączono do serwera!", "success");
+    setPendingInviteCode("");
+  }
+
+  joinServerByInvite();
+}, [pendingInviteCode, session]);
+
+
+  useEffect(() => localStorage.setItem("precord_friends", JSON.stringify(friends)), [friends]);
+  useEffect(() => localStorage.setItem("precord_friend_requests", JSON.stringify(friendRequests)), [friendRequests]);
+  useEffect(() => localStorage.setItem("precord_received_friend_requests", JSON.stringify(receivedFriendRequests)), [receivedFriendRequests]);
+  useEffect(() => localStorage.setItem("precord_settings", JSON.stringify(settings)), [settings]);
+
+  // Jednorazowe usunięcie starych testowych kanałów i wiadomości.
+  useEffect(() => {
+    localStorage.removeItem("precord_channels");
+    localStorage.removeItem("precord_messages");
+  }, []);
+
+  // Naprawa nieaktualnego wyboru serwera po usunięciu.
+  useEffect(() => {
+    if (servers.length > 0 && !servers.some((server) => server.id === activeServerId)) {
+      const firstServer = servers[0];
+      setActiveServerId(firstServer.id);
+      setActiveChannel(firstServer.channels?.[0] || "");
+    }
+    if (servers.length === 0 && activeServerId) {
+      setActiveServerId("");
+      setActiveChannel("");
+    }
+  }, [servers, activeServerId]);
+
+  useEffect(() => {
+    function handleClickOutside(event) {
+      if (profileRef.current && !profileRef.current.contains(event.target)) {
+        setProfileMenuOpen(false);
+        setStatusMenuOpen(false);
+      }
+      if (channelMenuRef.current && !channelMenuRef.current.contains(event.target)) {
+        setChannelMenu(null);
+      }
+      if (notificationsRef.current && !notificationsRef.current.contains(event.target)) {
+        setNotificationsOpen(false);
+      }
+      if (chatNotificationsRef.current && !chatNotificationsRef.current.contains(event.target)) {
+        setChatNotificationsOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+function handleServerIconUpload(event, setIcon) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  if (!file.type.startsWith("image/")) {
+    showToast("Wybierz plik graficzny.", "error");
+    event.target.value = "";
+    return;
+  }
+
+  if (file.size > 1024 * 1024) {
+    showToast("Ikona może mieć maksymalnie 1 MB.", "error");
+    event.target.value = "";
+    return;
+  }
+
+  const reader = new FileReader();
+
+  reader.onload = () => {
+    setIcon(reader.result);
+  };
+
+  reader.onerror = () => {
+    showToast("Nie udało się odczytać obrazka.", "error");
+  };
+
+  reader.readAsDataURL(file);
+  event.target.value = "";
+}
+
+function handleServerIconUpload(event, setIcon) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  if (!file.type.startsWith("image/")) {
+    showToast("Wybierz plik graficzny.", "error");
+    event.target.value = "";
+    return;
+  }
+
+  if (file.size > 1024 * 1024) {
+    showToast("Ikona może mieć maksymalnie 1 MB.", "error");
+    event.target.value = "";
+    return;
+  }
+
+  const reader = new FileReader();
+
+  reader.onload = () => setIcon(reader.result);
+  reader.onerror = () => showToast("Nie udało się odczytać obrazka.", "error");
+
+  reader.readAsDataURL(file);
+  event.target.value = "";
+}
+
+function handleServerEmojiUpload(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  if (!file.type.startsWith("image/")) {
+    showToast("Wybierz plik graficzny.", "error");
+    event.target.value = "";
+    return;
+  }
+
+  if (file.size > 1024 * 1024) {
+    showToast("Emoji może mieć maksymalnie 1 MB.", "error");
+    event.target.value = "";
+    return;
+  }
+
+  const reader = new FileReader();
+
+  reader.onload = () => setNewServerEmojiImage(reader.result);
+  reader.onerror = () => showToast("Nie udało się odczytać obrazka.", "error");
+
+  reader.readAsDataURL(file);
+  event.target.value = "";
+}
+
+function addServerEmoji() {
+  if (!activeServer) return;
+
+  const name = newServerEmojiName.trim().toLowerCase();
+
+  if (!name || !newServerEmojiImage) {
+    showToast("Podaj nazwę emoji i wybierz obrazek.", "error");
+    return;
+  }
+
+  if (!/^[a-z0-9_]{2,24}$/.test(name)) {
+    showToast("Nazwa może zawierać 2–24 znaki: litery, cyfry i podkreślenia.", "error");
+    return;
+  }
+
+  const currentEmojis = serverEmojis[activeServer.id] || [];
+
+  if (currentEmojis.some((emoji) => emoji.name === name)) {
+    showToast("Emoji o takiej nazwie już istnieje.", "error");
+    return;
+  }
+
+  const updatedEmojis = {
+    ...serverEmojis,
+    [activeServer.id]: [
+      ...currentEmojis,
+      {
+        id: crypto.randomUUID(),
+        name,
+        image: newServerEmojiImage,
+      },
+    ],
+  };
+
+  setServerEmojis(updatedEmojis);
+  localStorage.setItem("precord_server_emojis", JSON.stringify(updatedEmojis));
+
+  setNewServerEmojiName("");
+  setNewServerEmojiImage("");
+}
+
+function deleteServerEmoji(emojiId) {
+  if (!activeServer) return;
+
+  const updatedEmojis = {
+    ...serverEmojis,
+    [activeServer.id]: (serverEmojis[activeServer.id] || []).filter(
+      (emoji) => emoji.id !== emojiId
+    ),
+  };
+
+  setServerEmojis(updatedEmojis);
+  localStorage.setItem("precord_server_emojis", JSON.stringify(updatedEmojis));
+}
+
+  // SERWERY
+ 
+async function createServer() {
+  const name = newServerName.trim();
+
+  if (!name) {
+    showToast("Wpisz nazwę serwera.", "error");
+    return;
+  }
+
+  const { data, error } = await supabase
+    .from("servers")
+    .insert({
+      owner_id: session.user.id,
+      name,
+      description: newServerDescription.trim(),
+      icon: newServerIcon || "🌐",
+    })
+    .select()
+    .single();
+
+  if (error) {
+    console.error("Błąd tworzenia serwera:", error);
+    showToast("Nie udało się utworzyć serwera.", "error");
+    return;
+  }
+
+  const server = {
+    id: data.id,
+    ownerId: data.owner_id,
+    name: data.name,
+    description: data.description || "",
+    icon: data.icon || "🌐",
+    channels: ["ogólny"],
+    categories: [],
+    channelMessages: { ogólny: [] },
+    createdAt: data.created_at,
+    invites: [],
+    roles: [],
+    memberRoles: {},
+  };
+
+  setServers((previous) => [...previous, server]);
+  setActiveServerId(server.id);
+  setActiveChannel("ogólny");
+  setActiveNavigation("precord");
+  setMessage("");
+  setChannelReplyTo(null);
+  setEditingMessageId(null);
+  setCreateServerOpen(false);
+  setNewServerName("");
+  setNewServerDescription("");
+  setNewServerIcon("🌐");
+}
+
+
+ 
+async function createServerRole() {
+  if (!hasServerPermission("manageRoles")) {
+    showToast("Nie masz uprawnień do zarządzania rolami!", "error");
+    return;
+  }
+
+  const name = newRoleName.trim();
+
+  if (!name || !activeServer) return;
+
+  const { data, error } = await supabase
+    .from("server_roles")
+    .insert({
+      server_id: activeServer.id,
+      name,
+      color: newRoleColor,
+      permissions: {},
+    })
+    .select()
+    .single();
+
+  if (error) {
+    console.error("Błąd tworzenia roli:", error);
+    showToast("Nie udało się utworzyć roli: " + error.message, "error");
+    return;
+  }
+
+  const role = {
+    id: data.id,
+    name: data.name,
+    color: data.color,
+    permissions: data.permissions || {},
+  };
+
+console.log("SESJA:", session?.user?.id);
+console.log("CURRENT USER:", currentUser.id);
+console.log("DATABASE MEMBERS:", JSON.stringify(databaseMembers, null, 2));
+console.log("SERVER MEMBERS:", JSON.stringify(serverMembers, null, 2));
+
+
+
+  setServers((previous) =>
+    previous.map((server) =>
+      server.id === activeServer.id
+        ? {
+            ...server,
+            roles: [...(server.roles || []), role],
+          }
+        : server
+    )
+  );
+
+  setNewRoleName("");
+  setNewRoleColor("#ffad46");
+  showToast("Utworzono rolę!");
+}
+
+ 
+
+async function toggleMemberRole(memberId, roleId) {
+  const userId = session?.user?.id;
+
+  if (!hasServerPermission("manageRoles")) {
+    setPermissionMessage("Nie masz uprawnień do zarządzania rolami!");
+    return;
+  }
+
+  if (!userId || !activeServer) return;
+
+  if (
+    memberId === userId &&
+    activeServer.ownerId !== userId
+  ) {
+    setPermissionMessage("Nie możesz samodzielnie zmieniać swoich ról!");
+    return;
+  }
+
+  if (
+    memberId === activeServer.ownerId &&
+    activeServer.ownerId !== userId
+  ) {
+    setPermissionMessage("Nie możesz zmieniać ról właściciela serwera!");
+    return;
+  }
+
+  const roles = activeServer.roles || [];
+  const myRoles = activeServer.memberRoles?.[userId] || [];
+  const targetRoles = activeServer.memberRoles?.[memberId] || [];
+
+  const myHighestRoleIndex = roles.findIndex((role) =>
+    myRoles.includes(role.id)
+  );
+
+  const targetHighestRoleIndex = roles.findIndex((role) =>
+    targetRoles.includes(role.id)
+  );
+
+  const selectedRoleIndex = roles.findIndex(
+    (role) => role.id === roleId
+  );
+
+  if (selectedRoleIndex === -1) return;
+
+  if (activeServer.ownerId !== userId) {
+    if (myHighestRoleIndex === -1) {
+      setPermissionMessage("Nie masz przypisanej żadnej rangi!");
+      return;
+    }
+
+    if (
+      targetHighestRoleIndex !== -1 &&
+      targetHighestRoleIndex < myHighestRoleIndex
+    ) {
+      setPermissionMessage("Nie możesz zarządzać członkiem o wyższej randze!");
+      return;
+    }
+
+    if (selectedRoleIndex < myHighestRoleIndex) {
+      setPermissionMessage("Nie możesz nadawać ani odbierać rangi wyższej od swojej!");
+      return;
+    }
+  }
+
+  const hasRole = targetRoles.includes(roleId);
+
+  if (hasRole) {
+    const { error } = await supabase
+      .from("server_member_roles")
+      .delete()
+      .eq("server_id", activeServer.id)
+      .eq("role_id", roleId)
+      .eq("user_id", memberId);
+
+    if (error) {
+      console.error("Błąd odbierania roli:", error);
+      showToast("Nie udało się odebrać roli.", "error");
+      return;
+    }
+  } else {
+    const { error } = await supabase
+      .from("server_member_roles")
+      .insert({
+        server_id: activeServer.id,
+        role_id: roleId,
+        user_id: memberId,
+      });
+
+    if (error) {
+      console.error("Błąd przypisywania roli:", error);
+      showToast("Nie udało się przypisać roli.", "error");
+      return;
+    }
+  }
+
+  setServers((previous) =>
+    previous.map((server) => {
+      if (server.id !== activeServer.id) return server;
+
+      const currentRoles = server.memberRoles?.[memberId] || [];
+
+      return {
+        ...server,
+        memberRoles: {
+          ...(server.memberRoles || {}),
+          [memberId]: hasRole
+            ? currentRoles.filter((id) => id !== roleId)
+            : [...currentRoles, roleId],
+        },
+      };
+    })
+  );
+
+  setPermissionMessage("");
+  showToast(hasRole ? "Odebrano rolę." : "Przypisano rolę.");
+}
+
+
+
+
+
+function deleteServerRole(roleId) {
+  if (!hasServerPermission("manageRoles")) {
+    showToast("Nie masz uprawnień do zarządzania rolami!", "error");
+    return;
+  }
+
+  const roles = activeServer?.roles || [];
+
+  const selectedRoleIndex = roles.findIndex(
+    (role) => role.id === roleId
+  );
+
+  if (selectedRoleIndex === -1) return;
+
+  if (activeServer.ownerId !== currentUserId) {
+    const myRoles = activeServer.memberRoles?.[currentUserId] || [];
+
+    const myHighestRoleIndex = roles.findIndex((role) =>
+      myRoles.includes(role.id)
+    );
+
+   if (
+  myHighestRoleIndex === -1 ||
+  selectedRoleIndex < myHighestRoleIndex
+) {
+      showToast("Nie możesz usuwać ról równych lub wyższych od swojej!", "error");
+      return;
+    }
+  }
+
+  setServers((previous) =>
+    previous.map((server) =>
+      server.id === activeServerId
+        ? {
+            ...server,
+            roles: (server.roles || []).filter(
+              (role) => role.id !== roleId
+            ),
+          }
+        : server
+    )
+  );
+}
+
+function moveServerRole(roleId, direction) {
+  if (!hasServerPermission("manageRoles")) {
+    showToast("Nie masz uprawnień do zarządzania rolami!", "error");
+    return;
+  }
+
+  if (activeServer?.ownerId !== currentUserId) {
+    const roles = activeServer?.roles || [];
+    const myRoles = activeServer?.memberRoles?.[currentUserId] || [];
+
+    const myHighestRoleIndex = roles.findIndex((role) =>
+      myRoles.includes(role.id)
+    );
+
+    const selectedRoleIndex = roles.findIndex(
+      (role) => role.id === roleId
+    );
+
+    const targetIndex = selectedRoleIndex + direction;
+
+    if (
+  myHighestRoleIndex === -1 ||
+  selectedRoleIndex < myHighestRoleIndex
+) {
+      showToast("Nie możesz przesuwać ról równych lub wyższych od swojej!", "error");
+      return;
+    }
+  }
+
+  setServers((previous) =>
+    previous.map((server) => {
+      if (server.id !== activeServerId) return server;
+
+      const roles = [...(server.roles || [])];
+      const index = roles.findIndex((role) => role.id === roleId);
+      const targetIndex = index + direction;
+
+      if (
+        index === -1 ||
+        targetIndex < 0 ||
+        targetIndex >= roles.length
+      ) {
+        return server;
+      }
+
+      [roles[index], roles[targetIndex]] = [
+        roles[targetIndex],
+        roles[index],
+      ];
+
+      return {
+        ...server,
+        roles,
+      };
+    })
+  );
+}
+
+
+function updateServerRolePermission(roleId, permission, enabled) {
+  if (!hasServerPermission("manageRoles")) {
+    showToast("Nie masz uprawnień do zarządzania rolami!", "error");
+    return;
+  }
+
+  const roles = activeServer?.roles || [];
+
+  const selectedRoleIndex = roles.findIndex(
+    (role) => role.id === roleId
+  );
+
+  if (selectedRoleIndex === -1) return;
+
+  if (activeServer.ownerId !== currentUserId) {
+    const myRoles = activeServer.memberRoles?.[currentUserId] || [];
+
+    const myHighestRoleIndex = roles.findIndex((role) =>
+      myRoles.includes(role.id)
+    );
+
+   if (
+  myHighestRoleIndex === -1 ||
+  selectedRoleIndex < myHighestRoleIndex
+) {
+      showToast("Nie możesz edytować uprawnień roli równej lub wyższej od swojej!", "error");
+      return;
+    }
+  }
+
+  setServers((previous) =>
+    previous.map((server) =>
+      server.id === activeServerId
+        ? {
+            ...server,
+            roles: (server.roles || []).map((role) =>
+              role.id === roleId
+                ? {
+                    ...role,
+                    permissions: {
+                      ...(role.permissions || {}),
+                      [permission]: enabled,
+                    },
+                  }
+                : role
+            ),
+          }
+        : server
+    )
+  );
+}
+
+
+function canManageMember(targetMemberId) {
+  if (!activeServer) return false;
+
+  if (activeServer.ownerId === currentUserId) return true;
+
+  if (
+    targetMemberId === currentUserId ||
+    targetMemberId === activeServer.ownerId
+  ) {
+    return false;
+  }
+
+  const roles = activeServer.roles || [];
+  const myRoles = activeServer.memberRoles?.[currentUserId] || [];
+  const targetRoles = activeServer.memberRoles?.[targetMemberId] || [];
+
+  const myHighestRole = roles.findIndex((role) =>
+    myRoles.includes(role.id)
+  );
+
+  const targetHighestRole = roles.findIndex((role) =>
+    targetRoles.includes(role.id)
+  );
+
+  if (myHighestRole === -1) return false;
+  if (targetHighestRole === -1) return true;
+
+  return myHighestRole < targetHighestRole;
+}
+
+
+function canManageMember(targetMemberId) {
+  if (!activeServer) return false;
+
+  if (activeServer.ownerId === currentUserId) return true;
+
+  if (
+    targetMemberId === currentUserId ||
+    targetMemberId === activeServer.ownerId
+  ) {
+    return false;
+  }
+
+  const roles = activeServer.roles || [];
+  const myRoles = activeServer.memberRoles?.[currentUserId] || [];
+  const targetRoles = activeServer.memberRoles?.[targetMemberId] || [];
+
+  const myHighestRole = roles.findIndex((role) =>
+    myRoles.includes(role.id)
+  );
+
+  const targetHighestRole = roles.findIndex((role) =>
+    targetRoles.includes(role.id)
+  );
+
+  if (myHighestRole === -1) return false;
+  if (targetHighestRole === -1) return true;
+
+  return myHighestRole <= targetHighestRole;
+}
+
+
+
+
+
+function hasServerPermission(permission) {
+  if (!activeServer) return false;
+
+  // Właściciel zawsze ma pełne uprawnienia
+  if (activeServer.ownerId === session?.user?.id) return true;
+
+  const currentMember = serverMembers.find(
+    (member) => member.id === session?.user?.id
+  );
+
+  if (!currentMember) return false;
+
+  const assignedRoles =
+    activeServer.memberRoles?.[currentMember.id] || [];
+
+  return (activeServer.roles || []).some(
+    (role) =>
+      assignedRoles.includes(role.id) &&
+      role.permissions?.[permission] === true
+  );
+}
+
+
+
+
+function kickServerMember(memberId) {
+  if (!hasServerPermission("kickMembers")) {
+    showToast("Nie masz uprawnień do wyrzucania członków!", "error");
+    return;
+  }
+
+  if (!canManageMember(memberId)) {
+    showToast("Nie możesz wyrzucić tego członka z serwera!", "error");
+    return;
+  }
+
+  if (memberId === activeServer?.ownerId || memberId === currentUserId) {
+    return;
+  }
+
+  const member = serverMembers.find((item) => item.id === memberId);
+  if (!member) return;
+
+  setKickConfirmMember(member);
+}
+
+async function uploadAvatar(file) {
+  if (!session?.user?.id) return null;
+
+  if (!file.type.startsWith("image/")) {
+    showToast("Wybierz plik graficzny!", "error");
+    return null;
+  }
+
+  if (file.size > 5 * 1024 * 1024) {
+    showToast("Zdjęcie może mieć maksymalnie 5 MB.", "error");
+    return null;
+  }
+
+  const filePath = `${session.user.id}/${Date.now()}.${file.name.split(".").pop()}`;
+
+  const { error } = await supabase.storage
+    .from("avatars")
+    .upload(filePath, file, {
+      upsert: true,
+      contentType: file.type,
+    });
+
+  if (error) {
+    console.error("Błąd przesyłania avatara:", error);
+    showToast("Nie udało się przesłać zdjęcia.", "error");
+    return null;
+  }
+
+  const { data } = supabase.storage
+    .from("avatars")
+    .getPublicUrl(filePath);
+
+  return data.publicUrl;
+}
+
+
+
+
+
+
+async function handleAuth() {
+  setAuthError("");
+
+  if (!authEmail.trim() || !authPassword) {
+    setAuthError("Wypełnij adres e-mail i hasło.");
+    return;
+  }
+
+  if (authPassword.length < 6) {
+    setAuthError("Hasło musi mieć minimum 6 znaków.");
+    return;
+  }
+
+  const { error } = isRegistering
+    ? await supabase.auth.signUp({
+        email: authEmail.trim(),
+        password: authPassword,
+      })
+    : await supabase.auth.signInWithPassword({
+        email: authEmail.trim(),
+        password: authPassword,
+      });
+
+if (error) {
+  setAuthError(error.message);
+  return;
+}
+
+if (isRegistering) {
+  setUserStatus("online");
+  setAuthSuccess(
+    `Wysłaliśmy link aktywacyjny na adres ${authEmail.trim()}. Kliknij go, aby potwierdzić konto.`
+  );
+  setAuthPassword("");
+  return;
+}
+
+setAuthPassword("");
+}
+
+
+
+
+
+function toggleBlockedUser(userId) {
+  if (!userId || userId === currentUserId) return;
+
+  const isBlocked = blockedUsers.includes(userId);
+
+  setBlockedUsers((prev) =>
+    isBlocked
+      ? prev.filter((id) => id !== userId)
+      : [...prev, userId]
+  );
+
+  showToast(
+    isBlocked
+      ? "Użytkownik został odblokowany."
+      : "Użytkownik został zablokowany.",
+    "success"
+  );
+}
+
+
+
+
+function muteServerMember(memberId) {
+  if (!hasServerPermission("muteMembers")) {
+    showToast("Nie masz uprawnień do wyciszania członków!", "error");
+    return;
+  }
+
+  if (!canManageMember(memberId)) {
+    showToast("Nie możesz zarządzać tym członkiem!", "error");
+    return;
+  }
+
+  if (memberId === activeServer?.ownerId || memberId === currentUserId) {
+    return;
+  }
+
+  const isMuted = (mutedMembers[activeServerId] || []).some(
+    (item) => item.id === memberId
+  );
+
+  if (isMuted) {
+    setMutedMembers((previous) => ({
+      ...previous,
+      [activeServerId]: (previous[activeServerId] || []).filter(
+        (item) => item.id !== memberId
+      ),
+    }));
+
+    showToast("Użytkownik został odciszony.", "success");
+    setSelectedMember(null);
+    setShowMemberRoles(false);
+    return;
+  }
+
+  const member = serverMembers.find((item) => item.id === memberId);
+  if (!member) return;
+
+  setMuteConfirmMember(member);
+}
+function banServerMember(memberId) {
+  if (!hasServerPermission("banMembers")) {
+    showToast("Nie masz uprawnień do banowania członków!", "error");
+    return;
+  }
+
+  if (!canManageMember(memberId)) {
+    showToast("Nie możesz zarządzać tym członkiem!", "error");
+    return;
+  }
+
+  if (memberId === activeServer?.ownerId || memberId === currentUserId) {
+    return;
+  }
+
+  const member = serverMembers.find((item) => item.id === memberId);
+  if (!member) return;
+
+  setBanConfirmMember(member);
+}
+  
+
+async function createServerInvite() {
+  if (!activeServer) return;
+
+  if (!hasServerPermission("manageInvites")) {
+    showToast("Nie masz uprawnień do zarządzania zaproszeniami!", "error");
+    return;
+  }
+
+  const inviteCode = createId();
+
+  const { data, error } = await supabase
+    .from("server_invites")
+    .insert({
+      server_id: activeServer.id,
+      code: inviteCode,
+      created_by: session.user.id,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    console.error("Błąd tworzenia zaproszenia:", error);
+    showToast("Nie udało się utworzyć zaproszenia: " + error.message, "error");
+    return;
+  }
+
+  const invite = {
+    code: data.code,
+    createdAt: data.created_at,
+    uses: data.uses,
+  };
+
+  setServers((previous) =>
+    previous.map((server) =>
+      server.id === activeServerId
+        ? {
+            ...server,
+            invites: [...(server.invites || []), invite],
+          }
+        : server
+    )
+  );
+
+  return inviteCode;
+}
+
+
+
+  function switchServer(server) {
+    setActiveServerId(server.id);
+    setActiveChannel(server.channels?.[0] || "");
+    setActiveNavigation("precord");
+    setMessage("");
+    setChannelReplyTo(null);
+    setEditingMessageId(null);
+    setChannelMenu(null);
+    setReactionPickerOpen(null);
+    setSearchQuery("");
+  }
+
+  function openServerSettings() {
+    if (!activeServer) return;
+    setEditingServerName(activeServer.name || "");
+    setEditingServerDescription(activeServer.description || "");
+    setEditingServerIcon(activeServer.icon || "/precord-logo.png");
+    setServerSettingsOpen(true);
+  } 
+
+  function saveServerSettings() {
+    const name = editingServerName.trim();
+    if (!name || !activeServerId) {
+      showToast("Nazwa serwera nie może być pusta.", "error");
+      return;
+    }
+
+    setServers((previous) =>
+      previous.map((server) =>
+        server.id === activeServerId
+          ? {
+              ...server,
+              name,
+              description: editingServerDescription.trim(),
+              icon: editingServerIcon.trim() || "🌐",
+            }
+          : server
+      )
+    );
+    setServerSettingsOpen(false);
+  }
+
+async function confirmDeleteServer() {
+  if (!activeServer) return;
+
+  // Tylko właściciel może usunąć serwer
+  if (activeServer.ownerId !== session?.user?.id) {
+    showToast("Tylko właściciel może usunąć serwer.", "error");
+    setDeleteServerConfirm(false);
+    return;
+  }
+
+  const { error } = await supabase
+    .from("servers")
+    .delete()
+    .eq("id", activeServer.id);
+
+  if (error) {
+    console.error("Błąd usuwania serwera:", error);
+    showToast("Nie udało się usunąć serwera.", "error");
+    return;
+  }
+
+  const remaining = servers.filter(
+    (server) => server.id !== activeServer.id
+  );
+
+  setServers(remaining);
+  setDeleteServerConfirm(false);
+  setServerSettingsOpen(false);
+
+  if (remaining.length > 0) {
+    setActiveServerId(remaining[0].id);
+    setActiveChannel(remaining[0].channels?.[0] || "");
+  } else {
+    setActiveServerId("");
+    setActiveChannel("");
+    setActiveNavigation("precord");
+  }
+
+  setMessage("");
+  setChannelReplyTo(null);
+  setEditingMessageId(null);
+  setChannelMenu(null);
+
+  showToast("Serwer został usunięty.");
+}
+
+    // USTAWIENIA OGÓLNE
+function copyText(text, label = "Skopiowano!") {
+  if (!navigator.clipboard?.writeText) {
+    showToast("Schowek nie jest dostępny w tej przeglądarce.", "error");
+    return;
+  }
+
+  navigator.clipboard.writeText(text)
+    .then(() => showToast(label, "success"))
+    .catch(() => showToast("Nie udało się skopiować tekstu.", "error"));
+}
+
+    function toggleSetting(key) {
+      setSettings((previous) => ({ ...previous, [key]: !previous[key] }));
+    }
+
+    // WIADOMOŚCI PRYWATNE
+    function sendDMMessage() {
+      const text = dmMessage.trim();
+      if ((!text && !pendingAttachment) || !activeDmId) return;
+      if (blockedUsers.includes(activeDmId)) {
+  showToast("Nie możesz wysłać wiadomości do zablokowanego użytkownika.", "error");
+  return;
+}
+
+      const newMessage = {
+        id: Date.now(),
+        name: username,
+        isOwn: true,
+        time: new Date().toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }),
+        createdAt: new Date().toISOString(),
+        text,
+        attachment: pendingAttachment,
+        replyTo: dmReplyTo
+          ? { id: dmReplyTo.id, name: dmReplyTo.name, text: dmReplyTo.text || dmReplyTo.attachment?.name || "Załącznik" }
+          : null,
+      };
+
+    setDmConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === activeDmId
+          ? {
+              ...conversation,
+              messages: [...(conversation.messages || []), newMessage],
+              unread: false,
+              lastActivity: new Date().toISOString(),
+            }
+          : conversation
+      )
+    );
+    setDmMessage("");
+    setPendingAttachment(null);
+    setDmReplyTo(null);
+  }
+
+  function openDMConversation(conversationId) {
+    setActiveDmId(conversationId);
+    setDmMessage("");
+    setDmMessageSearch("");
+    setDmConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === conversationId ? { ...conversation, unread: false, unreadCount: 0 } : conversation
+      )
+    );
+  }
+
+  function toggleMuteConversation(conversationId) {
+    setDmConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === conversationId
+          ? { ...conversation, muted: !conversation.muted }
+          : conversation
+      )
+    );
+  }
+
+  function markConversationUnread(conversationId) {
+  setDmConversations((previous) =>
+    previous.map((conversation) =>
+      conversation.id === conversationId
+        ? {
+            ...conversation,
+            unread: true,
+            unreadCount:
+              (conversation.unreadCount || (conversation.unread ? 1 : 0)) + 1,
+          }
+        : conversation
+    )
+  );
+
+  if (activeDmId === conversationId) setActiveDmId("");
+}
+
+  function deleteDMConversation(conversationId) {
+    const conversation = dmConversations.find((item) => item.id === conversationId);
+    if (conversation) setDeleteDMConfirm(conversation);
+  }
+
+  function confirmDeleteDMConversation() {
+    if (!deleteDMConfirm) return;
+    const conversationId = deleteDMConfirm.id;
+    setDmConversations((previous) => previous.filter((item) => item.id !== conversationId));
+    if (activeDmId === conversationId) setActiveDmId("");
+    setDeleteDMConfirm(null);
+  }
+
+  // WYSZUKIWANIE UŻYTKOWNIKÓW
+  function lookupUser() {
+    const tag = dmUserSearch.trim().toLowerCase();
+
+    if (!/^@[a-z0-9_]{3,24}$/.test(tag)) {
+      setFriendRequestError("Wpisz poprawny identyfikator, np. @olek_4821.");
+      setUserLookupResult(null);
+      return;
+    }
+    if (tag === userTag.toLowerCase()) {
+      setFriendRequestError("To Twój własny identyfikator.");
+      setUserLookupResult(null);
+      return;
+    }
+
+    const friend = friends.find((item) => item.tag?.toLowerCase() === tag);
+    const incoming = receivedFriendRequests.find((item) => item.tag?.toLowerCase() === tag);
+    const outgoing = friendRequests.find((item) => item.tag?.toLowerCase() === tag);
+    const conversation = dmConversations.find((item) => item.tag?.toLowerCase() === tag);
+
+    if (friend || incoming || outgoing || conversation) {
+      const found = friend || incoming || outgoing || conversation;
+      setUserLookupResult({
+        tag,
+        name: found.name || tag.slice(1),
+        state: friend ? "Znajomy" : incoming ? "Wysłał Ci zaproszenie" : outgoing ? "Wysłano zaproszenie" : "Masz już rozmowę",
+      });
+      setFriendRequestError("");
+      return;
+    }
+
+    setUserLookupResult({ tag, name: tag.slice(1), state: "Nie znaleziono lokalnego profilu" });
+    setFriendRequestError("W prototypie nie ma jeszcze globalnej bazy użytkowników. Wysyłanie zaproszeń do prawdziwych kont uruchomimy po podłączeniu backendu.");
+  }
+
+  function sendFriendRequest() {
+    const enteredTag = dmUserSearch.trim().toLowerCase();
+    setFriendRequestError("");
+    setFriendRequestMessage("");
+
+    if (!/^@[a-z0-9_]{3,24}$/.test(enteredTag)) {
+      setFriendRequestError("Nieprawidłowy format. Przykład: @olek_4821");
+      return;
+    }
+    if (enteredTag === userTag.toLowerCase()) {
+      setFriendRequestError("Nie możesz wysłać zaproszenia do samego siebie.");
+      return;
+    }
+    if (!settings.friendRequests) {
+      setFriendRequestError("Wysyłanie zaproszeń jest wyłączone w Twoich ustawieniach.");
+      return;
+    }
+    if (friends.some((item) => item.tag?.toLowerCase() === enteredTag)) {
+      setFriendRequestError("Ten użytkownik jest już Twoim znajomym.");
+      return;
+    }
+    if (friendRequests.some((item) => item.tag?.toLowerCase() === enteredTag)) {
+      setFriendRequestError("Zaproszenie do tego użytkownika już oczekuje.");
+      return;
+    }
+
+    setFriendRequests((previous) => [
+      ...previous,
+      { id: Date.now(), tag: enteredTag, status: "pending", createdAt: new Date().toISOString() },
+    ]);
+    setFriendRequestMessage(`Zapisano lokalne zaproszenie do ${enteredTag}.`);
+    setDmUserSearch("");
+    setUserLookupResult(null);
+  }
+
+  function cancelFriendRequest(requestId) {
+    setFriendRequests((previous) => previous.filter((request) => request.id !== requestId));
+  }
+
+  function simulateIncomingFriendRequest() {
+    const testTag = "@xpreatos";
+    if (friends.some((item) => item.tag === testTag)) {
+      setFriendRequestError("Ten testowy użytkownik jest już Twoim znajomym.");
+      return;
+    }
+    if (receivedFriendRequests.some((item) => item.tag === testTag)) {
+      setFriendRequestError("To testowe zaproszenie już oczekuje.");
+      return;
+    }
+    setReceivedFriendRequests((previous) => [
+      ...previous,
+      { id: Date.now(), tag: testTag, name: "xpreatos", createdAt: new Date().toISOString() },
+    ]);
+    setFriendRequestError("");
+    setFriendRequestMessage("Dodano testowe zaproszenie od @xpreatos!");
+  }
+
+  function acceptFriendRequest(requestId) {
+    const request = receivedFriendRequests.find((item) => item.id === requestId);
+    if (!request) return;
+    const now = new Date().toISOString();
+    const friend = {
+      id: request.tag,
+      tag: request.tag,
+      name: request.name || request.tag.slice(1),
+      status: "online",
+      lastSeen: now,
+    };
+
+    setFriends((previous) =>
+      previous.some((item) => item.tag === friend.tag) ? previous : [...previous, friend]
+    );
+    setDmConversations((previous) => {
+      if (previous.some((item) => item.tag === friend.tag)) return previous;
+      return [...previous, {
+        id: friend.tag, tag: friend.tag, name: friend.name, status: "online",
+        lastSeen: now, messages: [], muted: false, unread: false, lastActivity: now,
+      }];
+    });
+    setReceivedFriendRequests((previous) => previous.filter((item) => item.id !== requestId));
+    setActiveDmId(friend.tag);
+    setDmMessage("");
+    setFriendRequestMessage(`Dodano ${friend.name} do znajomych.`);
+    setFriendRequestError("");
+  }
+
+  function rejectFriendRequest(requestId) {
+    setReceivedFriendRequests((previous) => previous.filter((item) => item.id !== requestId));
+  }
+
+  function openFriendDM(friend) {
+    if (blockedUsers.includes(friend.tag)) {
+  showToast("Nie możesz otworzyć rozmowy z zablokowanym użytkownikiem.", "error");
+  return;
+}
+    setDmConversations((previous) => {
+      if (previous.some((item) => item.tag === friend.tag)) return previous;
+      return [...previous, {
+        id: friend.tag, tag: friend.tag, name: friend.name,
+        status: friend.status || "offline", lastSeen: friend.lastSeen || null,
+        messages: [], muted: false, unread: false,
+      }];
+    });
+    setActiveDmId(friend.tag);
+    setDmMessage("");
+    setDmMessageSearch("");
+  }
+
+  function removeFriend(friend) {
+    if (!window.confirm(`Czy na pewno usunąć ${friend.name} ze znajomych?`)) return;
+    setFriends((previous) => previous.filter((item) => item.tag !== friend.tag));
+    setProfileViewUser(null);
+  }
+
+  function closeNewDMModal() {
+    setNewDMOpen(false);
+    setDmUserSearch("");
+    setFriendRequestError("");
+    setFriendRequestMessage("");
+    setUserLookupResult(null);
+  }
+
+  function handleAttachmentChange(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("Na razie obsługiwane są pliki graficzne.", "error");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast("Obraz może mieć maksymalnie 5 MB.", "error");
+      event.target.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setPendingAttachment({
+      name: file.name, type: file.type, data: reader.result, size: file.size,
+    });
+    reader.onerror = () => showToast("Nie udało się odczytać pliku.", "error");
+    reader.readAsDataURL(file);
+    event.target.value = "";
+  }
+
+  function openMessageContextMenu(event, messageItem, source = "channel") {
+    event.preventDefault();
+    setMessageContextMenu({
+      x: Math.min(event.clientX, window.innerWidth - 220),
+      y: Math.min(event.clientY, window.innerHeight - 230),
+      message: messageItem,
+      source,
+    });
+  }
+
+  function copyMessageText(messageItem) {
+    const content = [messageItem.text, messageItem.attachment?.name].filter(Boolean).join("\n");
+    copyText(content || "Załącznik", "Skopiowano wiadomość!");
+    setMessageContextMenu(null);
+  }
+
+  function replyToMessage(messageItem, source = "channel") {
+    if (source === "dm") setDmReplyTo(messageItem);
+    else setChannelReplyTo(messageItem);
+    setMessageContextMenu(null);
+  }
+
+  function deleteDMMessage(messageId) {
+    if (!activeDmId) return;
+    setDmConversations((previous) => previous.map((conversation) =>
+      conversation.id === activeDmId
+        ? { ...conversation, messages: (conversation.messages || []).filter((item) => item.id !== messageId) }
+        : conversation
+    ));
+    setMessageContextMenu(null);
+  }
+
+function renderMessageWithEmojis(text, serverId) {
+  const emojis = serverEmojis[serverId] || [];
+
+  if (!emojis.length) return text;
+
+  const emojiMap = new Map(
+    emojis.map((emoji) => [emoji.name.toLowerCase(), emoji.image])
+  );
+
+  return String(text || "").split(/(:[a-z0-9_]{2,24}:)/gi).map((part, index) => {
+    const match = part.match(/^:([a-z0-9_]{2,24}):$/i);
+
+    if (!match) return part;
+
+    const image = emojiMap.get(match[1].toLowerCase());
+
+    if (!image) return part;
+
+    return (
+      <img
+        key={`${serverId}-${index}`}
+        src={image}
+        alt={part}
+        title={part}
+        style={{
+          width: 24,
+          height: 24,
+          objectFit: "contain",
+          verticalAlign: "middle",
+          display: "inline-block",
+          margin: "0 2px",
+        }}
+      />
+    );
+  });
+}
+
+
+  // WIADOMOŚCI NA KANAŁACH
+  async function sendMessage() {
+    const text = message.trim();
+    const databaseChannel = databaseChannels.find(
+  (channel) => channel.name === activeChannel
+);
+
+if (!databaseChannel) {
+  showToast("Nie znaleziono kanału w bazie danych.", "error");
+  return;
+}
+    if ((!text && !pendingAttachment) || !activeServerId || !activeChannel) return;
+    const currentMute = (mutedMembers[activeServerId] || []).find(
+  (item) => item.id === currentUserId
+);
+
+if (
+  currentMute &&
+  (currentMute.until === null || currentMute.until > Date.now())
+) {
+  showToast(
+    "Jesteś wyciszony na tym serwerze i nie możesz wysyłać wiadomości.",
+    "error"
+  );
+  return;
+}
+
+    const newMessage = {
+      id: Date.now(),
+      name: username,
+      isOwn: true,
+      time: new Date().toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }),
+      text,
+      attachment: pendingAttachment,
+      replyTo: channelReplyTo
+        ? { id: channelReplyTo.id, name: channelReplyTo.name, text: channelReplyTo.text || channelReplyTo.attachment?.name || "Załącznik" }
+        : null,
+      reactions: [],
+    };
+
+const { data: savedMessage, error } = await supabase
+  .from("server_messages")
+  .insert({
+    server_id: activeServerId,
+    channel_id: databaseChannel.id,
+    user_id: session.user.id,
+    content: text,
+  })
+  .select()
+  .single();
+
+if (error) {
+  console.error("Błąd zapisywania wiadomości:", error);
+  showToast("Nie udało się wysłać wiadomości.", "error");
+  return;
+}
+
+setDatabaseMessages((previous) => [
+  ...previous,
+  savedMessage,
+]);
+    setMessage("");
+    setPendingAttachment(null);
+    setChannelReplyTo(null);
+  }
+
+ 
+function saveEditedMessage() {
+  if (!editedMessageText.trim() || !activeChannel) return;
+
+  const messageToEdit = (channelMessages[activeChannel] || []).find(
+    (msg) => msg.id === editingMessageId
+  );
+
+  if (!messageToEdit) return;
+
+  if (
+    !messageToEdit.isOwn &&
+    !hasServerPermission("manageMessages")
+  ) {
+    showToast("Nie masz uprawnień do edytowania cudzych wiadomości!", "error");
+    return;
+  }
+
+  setChannelMessages((previous) => ({
+    ...previous,
+    [activeChannel]: (previous[activeChannel] || []).map((msg) =>
+      msg.id === editingMessageId
+        ? { ...msg, text: editedMessageText.trim(), edited: true }
+        : msg
+    ),
+  }));
+
+  setEditingMessageId(null);
+  setEditedMessageText("");
+}
+
+
+function deleteMessage(messageId) {
+  const messageToDelete = (channelMessages[activeChannel] || []).find(
+    (msg) => msg.id === messageId
+  );
+
+  if (!messageToDelete) return;
+
+  if (
+    !messageToDelete.isOwn &&
+    !hasServerPermission("manageMessages")
+  ) {
+    showToast("Nie masz uprawnień do usuwania cudzych wiadomości!", "error");
+    return;
+  }
+
+  setChannelMessages((previous) => ({
+    ...previous,
+    [activeChannel]: (previous[activeChannel] || []).filter(
+      (msg) => msg.id !== messageId
+    ),
+  }));
+}
+
+  function toggleReaction(messageId, emoji) {
+    setChannelMessages((previous) => ({
+      ...previous,
+      [activeChannel]: (previous[activeChannel] || []).map((msg) => {
+        if (msg.id !== messageId) return msg;
+        const reactions = msg.reactions || [];
+        return {
+          ...msg,
+          reactions: reactions.includes(emoji)
+            ? reactions.filter((item) => item !== emoji)
+            : [...reactions, emoji],
+        };
+      }),
+    }));
+    setReactionPickerOpen(null);
+  }
+
+  function startEditing(msg) {
+    setEditingMessageId(msg.id);
+    setEditedMessageText(msg.text || "");
+  }
+
+// KANAŁY
+function deleteChannel(channel) {
+  if (!hasServerPermission("manageChannels")) {
+    showToast("Nie masz uprawnień do zarządzania kanałami!", "error");
+    setChannelMenu(null);
+    return;
+  }
+
+  if (channels.length <= 1) {
+    showToast("Musisz mieć przynajmniej jeden kanał.", "error");
+    setChannelMenu(null);
+    return;
+  }
+
+  setDeleteChannelConfirm(channel);
+  setChannelMenu(null);
+}
+
+
+
+
+async function confirmDeleteChannel() {
+  if (!hasServerPermission("manageChannels")) {
+    showToast("Nie masz uprawnień do zarządzania kanałami!", "error");
+    setDeleteChannelConfirm(null);
+    return;
+  }
+
+  const channel = deleteChannelConfirm;
+  if (!channel || !activeServer) return;
+
+  const { error } = await supabase
+    .from("server_channels")
+    .delete()
+    .eq("server_id", activeServer.id)
+    .eq("name", channel);
+
+  if (error) {
+    console.error("Błąd usuwania kanału:", error);
+    showToast("Nie udało się usunąć kanału.", "error");
+    return;
+  }
+
+  const remaining = channels.filter((item) => item !== channel);
+
+  setChannels(remaining);
+
+  setCategories((previous) =>
+    previous.map((category) => ({
+      ...category,
+      channels: (category.channels || []).filter(
+        (name) => name !== channel
+      ),
+    }))
+  );
+
+  setChannelMessages((previous) => {
+    const updated = { ...previous };
+    delete updated[channel];
+    return updated;
+  });
+
+  if (activeChannel === channel) {
+    setActiveChannel(remaining[0] || "");
+  }
+
+  setDeleteChannelConfirm(null);
+  showToast("Kanał został usunięty.");
+}
+
+
+
+
+
+function confirmRenameChannel() {
+  if (!hasServerPermission("manageChannels")) {
+    showToast("Nie masz uprawnień do zarządzania kanałami!", "error");
+    setRenameChannel(null);
+    return;
+  }
+  const name = newChannelName.trim();
+
+  if (!name || !renameChannel) return;
+
+  if (
+    channels.some(
+      (channel) =>
+        channel.toLowerCase() === name.toLowerCase() &&
+        channel !== renameChannel
+    )
+  ) {
+    showToast("Kanał o takiej nazwie już istnieje!", "error");
+    return;
+  }
+
+  const oldName = renameChannel;
+
+  setChannels((previous) =>
+    previous.map((item) => item === oldName ? name : item)
+  );
+
+  // Zachowaj kategorię po zmianie nazwy kanału
+  setCategories((previous) =>
+    previous.map((category) => ({
+      ...category,
+      channels: (category.channels || []).map(
+        (item) => item === oldName ? name : item
+      ),
+    }))
+  );
+
+  setChannelMessages((previous) => {
+    const updated = { ...previous };
+    updated[name] = updated[oldName] || [];
+    delete updated[oldName];
+    return updated;
+  });
+
+  if (activeChannel === oldName) {
+    setActiveChannel(name);
+  }
+
+  setRenameChannel(null);
+  setNewChannelName("");
+}
+
+
+  function openProfile(user) {
+    setProfileViewUser(user);
+  }
+
+  
+
+  function openEditProfile() {
+    setNewUsername(username);
+    setNewAvatar(avatar);
+    setNewProfileDescription(profileDescription);
+    setEditProfileOpen(true);
+    setProfileMenuOpen(false);
+  }
+
+  function openNotifications() {
+    setNotificationsOpen((open) => !open);
+  }
+
+  function goToFriendRequests() {
+    setActiveNavigation("dm");
+    setFriendsTab("requests");
+    setNotificationsOpen(false);
+  }
+
+  function goToUnreadConversation(conversation) {
+    openDMConversation(conversation.id);
+    setActiveNavigation("dm");
+    setNotificationsOpen(false);
+  }
+if (authLoading) {
+  return <div className="auth-loading">Ładowanie PreCORD...</div>;
+}
+if (!session) {
+  return (
+    <div className="auth-screen">
+      <div className="auth-card">
+        <h1>PreCORD</h1>
+        <p>{isRegistering ? "Utwórz konto" : "Witaj ponownie!"}</p>
+
+        <input
+          type="email"
+          placeholder="Adres e-mail"
+          value={authEmail}
+          onChange={(e) => setAuthEmail(e.target.value)}
+        />
+
+        <input
+          type="password"
+          placeholder="Hasło"
+          value={authPassword}
+          onChange={(e) => setAuthPassword(e.target.value)}
+        />
+          {authError && (
+    <div className="auth-error">
+      {authError}
+    </div>
+  )}
+  {authSuccess && (
+  <div className="auth-success">
+    <MailCheck size={18} />
+    <div>
+      <strong>Sprawdź swoją pocztę!</strong>
+      <p>{authSuccess}</p>
+    </div>
+  </div>
+)}
+
+        <button type="button" onClick={handleAuth}>
+    {isRegistering ? "Zarejestruj się" : "Zaloguj się"}
+  </button>
+
+          <button
+            type="button"
+            onClick={() => setIsRegistering(!isRegistering)}
+          >
+            {isRegistering
+              ? "Mam już konto"
+              : "Nie mam jeszcze konta"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+
+
+
+  return (
+        <div className={`app ${settings.compactMode ? "compact-mode" : ""}`}>
+          {permissionMessage && (
+  <div
+    style={{
+      position: "fixed",
+      top: 20,
+      left: "50%",
+      transform: "translateX(-50%)",
+      zIndex: 99999,
+      display: "flex",
+      alignItems: "center",
+      gap: 12,
+      padding: "13px 18px",
+      background: "#351919",
+      border: "1px solid #ff4545",
+      borderLeft: "4px solid #ff4545",
+      borderRadius: 9,
+      color: "#ff7777",
+      boxShadow: "0 8px 30px #0008",
+      maxWidth: "90%",
+      minWidth: 280,
+    }}
+  >
+    <span style={{ fontSize: 18 }}>⚠</span>
+    <span style={{ fontSize: 13, flex: 1 }}>
+      {permissionMessage}
+    </span>
+    <button
+      onClick={() => setPermissionMessage("")}
+      style={{
+        background: "transparent",
+        border: 0,
+        color: "#ff7777",
+        cursor: "pointer",
+        fontSize: 17,
+      }}
+    >
+      ✕
+    </button>
+  </div>
+)}
+      <header className="topbar">
+        <div className="brand">
+          <img className="brand-logo" src="/precord-logo.png" alt="PreCORD" />
+          <span>PreCORD</span>
+        </div>
+
+        
+
+        <div className="topbar-actions">
+          <div className="topbar-profile" ref={profileRef}>
+            {profileDescription.trim() && (
+              <div className="profile-description-bubble">{profileDescription}</div>
+            )}
+
+            <button
+              type="button"
+              className="topbar-profile-trigger"
+              onClick={() => setProfileMenuOpen((open) => !open)}
+            >
+              <div className="avatar">
+                {avatar ? (
+                  <img src={avatar} alt="Avatar" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
+                ) : (
+                  <span className="default-avatar-letter">{username.charAt(0).toUpperCase()}</span>
+                )}
+                <span className={`profile-status-dot ${userStatus}`} />
+              </div>
+              <span className="topbar-profile-name">{username}</span>
+            </button>
+
+            {profileMenuOpen && (
+              <div className="profile-menu">
+                <div className="profile-menu-header">
+                  <strong>{username}</strong>
+                  <div className="profile-tag-row">
+                    <span>{userTag}</span>
+                    <button className="copy-tag-button" title="Kopiuj identyfikator" onClick={() => copyText(userTag, "Skopiowano identyfikator!")}>
+                      <Copy size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                <button onClick={openEditProfile}><Pencil size={15} /> Edytuj profil</button>
+                <button onClick={() => {
+  setActiveNavigation("dm");
+  setProfileMenuOpen(false);
+}}>
+  <MessageCircle size={15} />
+  Wiadomości prywatne
+  {dmConversations.reduce(
+    (total, conversation) =>
+      total + (conversation.unreadCount || (conversation.unread ? 1 : 0)),
+    0
+  ) > 0 && (
+    <span className="dm-unread-count">
+      {dmConversations.reduce(
+        (total, conversation) =>
+          total + (conversation.unreadCount || (conversation.unread ? 1 : 0)),
+        0
+      )}
+    </span>
+  )}
+</button>
+
+                <button onClick={() => setStatusMenuOpen((open) => !open)}>
+                  <Eye size={15} /> Zmień status
+                </button>
+
+                {statusMenuOpen && (
+                  <div className="status-submenu">
+                    <div className="status-submenu-title">Wybierz status</div>
+                    <div className="status-options">
+                      {statusOptions.map((status) => (
+                        <button key={status.id} onClick={() => {
+                         setUserStatus(status.id);
+localStorage.setItem("precord_status", status.id);
+setStatusMenuOpen(false);
+                        }}>
+                          <span className="status-color" style={{ background: status.color }} />
+                          {status.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <button onClick={() => {
+                  setSettingsOpen(true);
+                  setProfileMenuOpen(false);
+                }}>
+                  <Settings size={15} /> Ustawienia
+                </button>
+                <div className="profile-menu-divider" />
+                <button
+  className="logout-button"
+  onClick={async () => {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      showToast("Nie udało się wylogować.", "error");
+      return;
+    }
+
+    setProfileMenuOpen(false);
+    setStatusMenuOpen(false);
+  }}
+>
+  Wyloguj się
+</button>
+              </div>
+            )}
+          </div>
+
+          <div className="notifications-wrapper" ref={notificationsRef} style={{ position: "relative", zIndex: 99999 }}>
+            <button
+              type="button"
+              className={`notifications-button ${notificationsOpen ? "active" : ""}`}
+              title="Powiadomienia"
+              onClick={openNotifications}
+              style={{ position: "relative" }}
+            >
+              <Bell size={20} />
+              {notificationCount > 0 && (
+                <span className="precord-notification-badge">
+                  {notificationCount > 99 ? "99+" : notificationCount}
+                </span>
+              )}
+            </button>
+
+            {notificationsOpen && (
+              <div className="notifications-panel precord-notifications-panel">
+                <div className="notifications-header">
+                  <h3>Powiadomienia</h3>
+                  <span>Ostatnie aktywności</span>
+                </div>
+
+                <div className="notifications-list">
+                  {receivedFriendRequests.length > 0 && (
+                    <button type="button" className="notification-item precord-notification-action" onClick={goToFriendRequests}>
+                      <div className="notification-icon"><UserPlus size={17} /></div>
+                      <div className="notification-content">
+                        <strong>Nowe zaproszenia</strong>
+                        <p>Masz {receivedFriendRequests.length} oczekujących zaproszeń.</p>
+                        <span>Otwórz zaproszenia</span>
+                      </div>
+                    </button>
+                  )}
+
+                  {dmConversations.filter((conversation) => conversation.unread).map((conversation) => (
+                    <button
+                      type="button"
+                      className="notification-item precord-notification-action"
+                      key={conversation.id}
+                      onClick={() => goToUnreadConversation(conversation)}
+                    >
+                      <div className="notification-icon"><MessageCircle size={17} /></div>
+                      <div className="notification-content">
+                        <strong>Nieprzeczytana rozmowa: {conversation.name}</strong>
+                        <p>Masz nieprzeczytane wiadomości w tej rozmowie.</p>
+                        <span>Otwórz rozmowę</span>
+                      </div>
+                    </button>
+                  ))}
+
+                  {receivedFriendRequests.length === 0 && unreadDMCount === 0 && (
+                    <div className="precord-no-notifications">
+                      <CheckCheck size={25} />
+                      <strong>Wszystko przeczytane!</strong>
+                      <span>Nie masz nowych powiadomień.</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            title="Otwórz ustawienia"
+            onClick={() => setSettingsOpen(true)}
+            style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer", display: "flex" }}
+          >
+            <Settings size={20} />
+          </button>
+        </div>
+      </header>
+
+      {activeNavigation === "dm" ? (
+        <main className="main-layout">
+          <aside className="channels-panel dm-sidebar">
+            <div className="dm-sidebar-heading">
+              <span>WIADOMOŚCI PRYWATNE</span>
+              <button
+                type="button"
+                title="Dodaj znajomego"
+                onClick={() => {
+                  setDmUserSearch("");
+                  setFriendRequestError("");
+                  setFriendRequestMessage("");
+                  setUserLookupResult(null);
+                  setNewDMOpen(true);
+                }}
+              >
+                <UserPlus size={17} />
+              </button>
+            </div>
+
+            <div className="dm-search-box">
+              <Search size={16} />
+              <input
+                type="text"
+                placeholder="Szukaj rozmowy..."
+                value={dmSearchQuery}
+                onChange={(event) => setDmSearchQuery(event.target.value)}
+              />
+              {dmSearchQuery && (
+                <button type="button" onClick={() => setDmSearchQuery("")} title="Wyczyść">
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            <div className="dm-conversation-list">
+              {filteredConversations.length === 0 ? (
+                <div className="dm-empty-list">
+                  <MessageCircle size={28} />
+                  <p>{dmConversations.length === 0 ? "Nie masz jeszcze żadnych rozmów." : "Nie znaleziono rozmów."}</p>
+                </div>
+              ) : (
+                filteredConversations.map((conversation) => {
+                  const lastMessage = conversation.messages?.[conversation.messages.length - 1];
+
+                  return (
+                    <div className={`dm-conversation-row ${activeDmId === conversation.id ? "active" : ""}`} key={conversation.id}>
+                      <button
+                        type="button"
+                        className={`dm-conversation ${activeDmId === conversation.id ? "active" : ""}`}
+                        onClick={() => openDMConversation(conversation.id)}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        <div className="dm-avatar">
+                          {conversation.name.charAt(0).toUpperCase()}
+                          <span className={`status-dot ${conversation.status || "offline"}`} />
+                        </div>
+                        <div className="dm-conversation-info">
+                          <strong>{conversation.name}</strong>
+                          <span>
+                            {conversation.muted ? "Wyciszono rozmowę · " : ""}
+                            {lastMessage
+                              ? `${lastMessage.isOwn ? "Ty: " : ""}${lastMessage.text || lastMessage.attachment?.name || "Załącznik"}`
+                              : "Rozpocznij rozmowę"}
+                          </span>
+                        </div>
+                        {(conversation.unreadCount || (conversation.unread ? 1 : 0)) > 0 && (
+  <span
+  className="dm-unread-count"
+  style={{ position: "relative", top: "10px" }}
+>
+    {conversation.unreadCount || 1}
+  </span>
+)}
+                      </button>
+
+                      <div className="dm-row-actions">
+                        <button type="button" title={conversation.muted ? "Włącz powiadomienia" : "Wycisz rozmowę"} onClick={() => toggleMuteConversation(conversation.id)}>
+                          {conversation.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                        </button>
+                        <button type="button" title="Oznacz jako nieprzeczytane" onClick={() => markConversationUnread(conversation.id)}>
+                          <EyeOff size={14} />
+                        </button>
+                        <button type="button" title="Usuń rozmowę" onClick={() => deleteDMConversation(conversation.id)}>
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="dm-pending-summary dm-people-panel">
+              <div className="dm-people-tabs">
+                <button
+                  type="button"
+                  className={friendsTab === "friends" ? "active" : ""}
+                  onClick={() => setFriendsTab("friends")}
+                >
+                  <Users size={15} />
+                  <span>Znajomi</span>
+                  <span className="dm-pending-count">{friends.length}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={friendsTab === "requests" ? "active" : ""}
+                  onClick={() => setFriendsTab("requests")}
+                >
+                  <UserPlus size={15} />
+                  <span>Zaproszenia</span>
+                  {(receivedFriendRequests.length + friendRequests.length) > 0 && (
+                    <span className="dm-pending-count">
+                      {receivedFriendRequests.length + friendRequests.length}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {friendsTab === "friends" ? (
+                <div className="dm-people-content">
+                  {sortedFriends.length === 0 ? (
+                    <p className="dm-friends-empty">Nie masz jeszcze znajomych.</p>
+                  ) : (
+                    sortedFriends.map((friend) => (
+                      <div className="dm-pending-item dm-friend-item" key={friend.tag}>
+                        <button type="button" className="dm-friend-name" onClick={() => openProfile(friend)}>
+                          <span className="dm-friend-avatar">
+                            {friend.name.charAt(0).toUpperCase()} 
+                            <span className={`status-dot ${friend.status || "offline"}`} />
+                          </span>
+                          <span className="dm-friend-details">
+                            <strong>{friend.name}</strong>
+
+{blockedUsers.includes(friend.tag) ? (
+  <small style={{ color: "#ff7777" }}>Zablokowany</small>
+) : (
+  <small>{statusLabels[friend.status || "offline"]}</small>
+)}
+                          </span>
+                        </button>
+                        <div className="dm-friend-actions">
+  {blockedUsers.includes(friend.tag) ? (
+    <button
+      type="button"
+      title="Odblokuj użytkownika"
+      onClick={() => toggleBlockedUser(friend.tag)}
+      style={{ color: "#ff7777" }}
+    >
+      <Shield size={15} />
+    </button>
+  ) : (
+    <>
+      <button
+        type="button"
+        title="Kopiuj identyfikator"
+        onClick={() => copyText(friend.tag, "Skopiowano identyfikator znajomego!")}
+      >
+        <Copy size={14} />
+      </button>
+      <button
+        type="button"
+        title={`Napisz do ${friend.name}`}
+        onClick={() => openFriendDM(friend)}
+      >
+        <MessageCircle size={15} />
+      </button>
+    </>
+  )}
+</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="dm-people-content">
+                  <div className="dm-request-section">
+                    <div className="dm-pending-heading">
+                      <UserPlus size={13} />
+                      <span>OTRZYMANE</span>
+                      <span className="dm-pending-count">{receivedFriendRequests.length}</span>
+                    </div>
+
+                    {receivedFriendRequests.length === 0 ? (
+                      <p className="dm-friends-empty">Brak otrzymanych zaproszeń.</p>
+                    ) : (
+                      receivedFriendRequests.map((request) => (
+                        <div className="dm-incoming-request" key={request.id}>
+                          <div className="dm-incoming-request-info">
+                            <strong>{request.name || request.tag}</strong>
+                            <span>{request.tag}</span>
+                          </div>
+                          <div className="dm-incoming-request-actions">
+                            <button type="button" title="Akceptuj" className="dm-accept-request" onClick={() => acceptFriendRequest(request.id)}>
+                              <Check size={16} />
+                            </button>
+                            <button type="button" title="Odrzuć" className="dm-reject-request" onClick={() => rejectFriendRequest(request.id)}>
+                              <X size={16} />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="dm-request-section">
+                    <div className="dm-pending-heading">
+                      <Clock size={13} />
+                      <span>WYSŁANE</span>
+                      <span className="dm-pending-count">{friendRequests.length}</span>
+                    </div>
+
+                    {friendRequests.length === 0 ? (
+                      <p className="dm-friends-empty">Brak wysłanych zaproszeń.</p>
+                    ) : (
+                      friendRequests.map((request) => (
+                        <div className="dm-pending-item" key={request.id}>
+                          <span>{request.tag}</span>
+                          <button type="button" title="Anuluj zaproszenie" onClick={() => cancelFriendRequest(request.id)}>
+                            <X size={14} />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </aside>
+
+          <section className="chat-panel dm-chat-panel">
+            {activeDM ? (
+              <>
+                <div className="chat-header dm-chat-header">
+                  <div className="chat-title">
+                    <div className="dm-header-avatar">
+                      {activeDM.name.charAt(0).toUpperCase()}
+                      <span className={`status-dot ${activeDM.status || "offline"}`} />
+                    </div>
+                    <div className="dm-header-info">
+                      <h2>{activeDM.name}</h2>
+                      <span>
+                        {statusLabels[activeDM.status || "offline"]}
+                        {activeDM.status !== "online" && activeDM.lastSeen
+                          ? ` · ${formatLastSeen(activeDM.lastSeen)}`
+                          : ""}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="dm-header-actions">
+                    <div className="dm-message-search">
+                      <Search size={15} />
+                      <input
+                        type="text"
+                        placeholder="Szukaj wiadomości..."
+                        value={dmMessageSearch}
+                        onChange={(event) => setDmMessageSearch(event.target.value)}
+                      />
+                      {dmMessageSearch && (
+                        <button type="button" onClick={() => setDmMessageSearch("")} title="Wyczyść wyszukiwanie">
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <button type="button" title="Zobacz profil" onClick={() => openProfile(friends.find((item) => item.tag === activeDM.tag) || activeDM)} style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}>
+                      <UserRound size={20} />
+                    </button>
+                    <button
+  type="button"
+  title={blockedUsers.includes(activeDM.tag) ? "Odblokuj użytkownika" : "Zablokuj użytkownika"}
+  onClick={() => toggleBlockedUser(activeDM.tag)}
+  style={{
+    background: "transparent",
+    border: 0,
+    color: blockedUsers.includes(activeDM.tag) ? "#ff7777" : "#aaa",
+    cursor: "pointer",
+  }}
+>
+  <Shield size={20} />
+</button>
+                  </div>
+                </div>
+
+                <div className="messages-area dm-messages-area">
+                  {!dmMessageSearch && (
+                    <div className="dm-start-message">
+                      <div className="dm-start-avatar">{activeDM.name.charAt(0).toUpperCase()}</div>
+                      <h2>{activeDM.name}</h2>
+                      <p>To początek Twojej prywatnej rozmowy z {activeDM.name}.</p>
+                      {activeDM.tag && <span>{activeDM.tag}</span>}
+                    </div>
+                  )}
+
+                  {dmMessageSearch && (
+                    <div className="dm-search-results-label">
+                      Wyniki wyszukiwania: {filteredDMMessages.length}
+                    </div>
+                  )}
+
+                  {filteredDMMessages.map((msg) => (
+                    <div className={`message ${msg.isOwn ? "dm-own-message" : ""}`} key={msg.id} onContextMenu={(event) => openMessageContextMenu(event, msg, "dm")}>
+                      <div className="message-avatar">
+                        {msg.isOwn && avatar ? (
+                          <img src={avatar} alt="Avatar" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
+                        ) : msg.name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="message-content">
+                        <div className="message-meta">
+                          <strong>{msg.name}</strong>
+                          <span>{msg.time}</span>
+                        </div>
+                        {msg.replyTo && (
+                          <div className="precord-reply-preview">
+                            <Reply size={13} />
+                            <strong>{msg.replyTo.name}</strong>
+                            <span>{msg.replyTo.text}</span>
+                          </div>
+                        )}
+                        {msg.attachment && (
+                          <div className="precord-message-attachment">
+                            <img src={msg.attachment.data} alt={msg.attachment.name} />
+                            <span>{msg.attachment.name}</span>
+                          </div>
+                        )}
+                        {msg.text && (
+                          <p>{renderMessageWithEmojis(msg.text, activeServerId)}</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  {dmMessageSearch && filteredDMMessages.length === 0 && (
+                    <div className="dm-no-search-results">Nie znaleziono wiadomości pasujących do wyszukiwania.</div>
+                  )}
+                </div>
+
+                {dmReplyTo && (
+                  <div className="precord-reply-composer">
+                    <span>Odpowiadasz: <strong>{dmReplyTo.name}</strong> — {dmReplyTo.text || dmReplyTo.attachment?.name || "Załącznik"}</span>
+                    <button type="button" onClick={() => setDmReplyTo(null)} title="Anuluj odpowiedź"><X size={14} /></button>
+                  </div>
+                )}
+                {pendingAttachment && (
+                  <div className="precord-attachment-pending">
+                    <Paperclip size={14} /> {pendingAttachment.name}
+                    <button type="button" onClick={() => setPendingAttachment(null)}><X size={14} /></button>
+                  </div>
+                )}
+
+
+                
+                <div className="message-input-area">
+                  <input ref={attachmentInputRef} type="file" accept="image/*" onChange={handleAttachmentChange} style={{ display: "none" }} />
+                  <button className="add-attachment" type="button" title="Dodaj obraz" onClick={() => attachmentInputRef.current?.click()}><Plus size={22} /></button>
+                  <input
+                    value={dmMessage}
+                    onChange={(event) => setDmMessage(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") sendDMMessage();
+                    }}
+                    placeholder={`Napisz do ${activeDM.name}...`}
+                  />
+                  <button className="send-button" onClick={sendDMMessage} title="Wyślij wiadomość"><Send size={19} /></button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="chat-header">
+                  <div className="chat-title">
+                    <MessageCircle size={22} />
+                    <h2>Wiadomości prywatne</h2>
+                  </div>
+                </div>
+                <div className="messages-area dm-welcome">
+                  <div className="welcome-message">
+                    <div className="welcome-icon"><MessageCircle size={30} /></div>
+                    <h1>Twoje wiadomości prywatne</h1>
+                    <p>Wybierz rozmowę, aby rozpocząć czat.</p>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+
+          <aside className="members-panel dm-info-panel">
+            <h3>INFORMACJE</h3>
+            {activeDM ? (
+              <>
+                <button type="button" onClick={() => openProfile(friends.find((item) => item.tag === activeDM.tag) || activeDM)} style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}>
+                  <div className="dm-info-avatar">
+                    {activeDM.name.charAt(0).toUpperCase()}
+                    <span className={`status-dot ${activeDM.status || "offline"}`} />
+                  </div>
+                  <strong className="dm-info-name">{activeDM.name}</strong>
+                </button>
+                <span className="dm-info-status">{statusLabels[activeDM.status || "offline"]}</span>
+                <p className="dm-info-description">
+                  {activeDM.status === "online" ? "Aktywny/a teraz" : formatLastSeen(activeDM.lastSeen)}
+                </p>
+                <p className="dm-info-description">Prywatna rozmowa w PreCORD.</p>
+                {activeDM.tag && (
+                  <button type="button" className="dm-copy-id" onClick={() => copyText(activeDM.tag, "Skopiowano identyfikator!")}>
+                    <Copy size={14} /> Kopiuj identyfikator
+                  </button>
+                )}
+                <button type="button" className="dm-info-mute-button" onClick={() => toggleMuteConversation(activeDM.id)}>
+                  {activeDM.muted ? <><Volume2 size={15} /> Włącz powiadomienia</> : <><VolumeX size={15} /> Wycisz rozmowę</>}
+                </button>
+              </>
+            ) : (
+              <p>Wybierz rozmowę prywatną, aby zobaczyć szczegóły.</p>
+            )}
+          </aside>
+        </main>
+      ) : activeServer ? (
+        <main className="main-layout">
+          <aside className="channels-panel">
+
+<div className="section-heading">
+  <span>KANAŁY TEKSTOWE</span>
+
+  {hasServerPermission("manageChannels") && (
+    <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+      <button
+        className="add-category-button"
+        title="Utwórz kategorię"
+        onClick={() => {
+          setNewCategoryName("");
+          setCreateCategoryOpen(true);
+        }}
+      >
+        <FolderPlus size={17} />
+      </button>
+
+      <button
+        className="add-channel-button"
+        onClick={() => {
+          setNewChannelName("");
+          setNewChannelCategoryId(null);
+          setCreateChannelOpen(true);
+        }}
+      >
+        <Plus size={17} />
+      </button>
+    </div>
+  )}
+</div>
+
+
+           
+
+
+<div ref={channelMenuRef}>
+  {/* KANAŁY BEZ KATEGORII */}
+  {[...new Set(channels)]
+  .filter(
+    (channel) =>
+      !(activeServer?.categories || []).some((category) =>
+        (category.channels || []).includes(channel)
+      )
+  )
+    .map((channel) => (
+      <div className="channel-wrapper" key={channel}>
+        <button
+          className={`channel ${activeChannel === channel ? "active" : ""}`}
+          onClick={() => {
+            setActiveChannel(channel);
+            setEditingMessageId(null);
+            setChannelMenu(null);
+            setReactionPickerOpen(null);
+          }}
+        >
+          <Hash size={18} />
+          <span>{channel}</span>
+        </button>
+
+       {hasServerPermission("manageChannels") && (
+  <button
+    className="channel-settings-button"
+    onClick={() =>
+      setChannelMenu(channelMenu === channel ? null : channel)
+    }
+    title="Ustawienia kanału"
+  >
+    <Settings size={15} />
+  </button>
+)}
+
+        {hasServerPermission("manageChannels") && channelMenu === channel && (
+          <div className="channel-context-menu">
+            <div className="channel-move-option">
+              <label>Przenieś do kategorii</label>
+              <select
+                value=""
+                onChange={(event) => {
+                  moveChannelToCategory(channel, event.target.value || null);
+                  setChannelMenu(null);
+                }}
+              >
+                <option value="">Bez kategorii</option>
+                {(activeServer?.categories || []).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button onClick={() => {
+              setRenameChannel(channel);
+              setNewChannelName(channel);
+              setChannelMenu(null);
+            }}>
+              <Pencil size={15} /> Zmień nazwę
+            </button>
+
+            <button
+              className="delete-category-confirm-button"
+              onClick={() => deleteChannel(channel)}
+            >
+              <Trash2 size={15} /> Usuń kanał
+            </button>
+          </div>
+        )}
+      </div>
+    ))}
+
+{/* KATEGORIE */}
+{(activeServer?.categories || []).map((category) => (
+  <div key={category.id}>
+    <div className="category-heading">
+      <span>{category.name.toUpperCase()}</span>
+
+      {hasServerPermission("manageChannels") && (
+        <div className="category-actions">
+          <button
+            className="category-action-button"
+            title="Zmień nazwę kategorii"
+            onClick={() => renameCategory(category.id)}
+          >
+            <Pencil size={14} />
+          </button>
+
+          <button
+            className="category-action-button"
+            title="Usuń kategorię"
+            onClick={() => deleteCategory(category.id)}
+          >
+            <Trash2 size={14} />
+          </button>
+
+          <button
+            className="add-category-channel-button"
+            title="Dodaj kanał do tej kategorii"
+            onClick={() => {
+              setNewChannelName("");
+              setNewChannelCategoryId(category.id);
+              setCreateChannelOpen(true);
+            }}
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+
+    {(category.channels || [])
+      .filter((channel) => channels.includes(channel))
+      .map((channel) => (
+        <div className="channel-wrapper" key={`${category.id}-${channel}`}>
+          <button
+            className={`channel ${activeChannel === channel ? "active" : ""}`}
+            onClick={() => {
+              setActiveChannel(channel);
+              setEditingMessageId(null);
+              setChannelMenu(null);
+              setReactionPickerOpen(null);
+            }}
+          >
+            <Hash size={18} />
+            <span>{channel}</span>
+          </button>
+
+          {hasServerPermission("manageChannels") && (
+            <button
+              className="channel-settings-button"
+              onClick={() =>
+                setChannelMenu(channelMenu === channel ? null : channel)
+              }
+              title="Ustawienia kanału"
+            >
+              <Settings size={15} />
+            </button>
+          )}
+
+          {hasServerPermission("manageChannels") && channelMenu === channel && (
+            <div className="channel-context-menu">
+              <div className="channel-move-option">
+                <label>Przenieś do kategorii</label>
+                <select
+                  value={category.id}
+                  onChange={(event) => {
+                    moveChannelToCategory(channel, event.target.value || null);
+                    setChannelMenu(null);
+                  }}
+                >
+                  <option value="">Bez kategorii</option>
+                  {(activeServer?.categories || []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                onClick={() => {
+                  setRenameChannel(channel);
+                  setNewChannelName(channel);
+                  setChannelMenu(null);
+                }}
+              >
+                <Pencil size={15} /> Zmień nazwę
+              </button>
+
+              <button
+                className="delete-category-confirm-button"
+                onClick={() => deleteChannel(channel)}
+              >
+                <Trash2 size={15} /> Usuń kanał
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+  </div>
+))}
+</div>
+
+
+            <div className="server-heading">
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <h2 style={{ display: "flex", alignItems: "center", gap: 9 }}>
+  <img
+    src={activeServer.icon || "/precord-logo.png"}
+    alt="Ikona serwera"
+    style={{
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      objectFit: "cover",
+    }}
+  />
+  {activeServer.name}
+</h2>
+                {activeServer.description && <p>{activeServer.description}</p>} 
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+
+<button
+  type="button"
+  className="server-invite-button"
+  title="Zaproś osoby"
+  onClick={async () => {
+    const code = await createServerInvite();
+
+    if (code) {
+      setGeneratedInvite(code);
+      setInviteModalOpen(true);
+    }
+  }}
+  style={{
+    background: "transparent",
+    border: 0,
+    color: "#aaa",
+    cursor: "pointer",
+    transition: "color 0.18s ease"
+  }}
+>
+  <UserPlus size={17} />
+</button>
+
+
+  <button
+    type="button"
+    title="Ustawienia serwera"
+    onClick={openServerSettings}
+    style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}
+  >
+    <Settings size={17} />
+  </button>
+</div>
+            </div>
+          </aside>
+
+          <section className="chat-panel">
+            <div className="chat-header">
+              <div className="chat-title">
+                <Hash size={22} />
+                <h2>{activeChannel}</h2>
+              </div>
+              <div className="chat-tools">
+                <div ref={chatNotificationsRef} style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                  <button type="button" className="chat-tool-button" title="Powiadomienia" onClick={() => setChatNotificationsOpen((open) => !open)}>
+                    <Bell size={19} />
+                  </button>
+                  {chatNotificationsOpen && (
+                    <div className="notifications-panel" style={{
+                      position: "absolute", top: "calc(100% + 10px)", right: 0,
+                      width: "320px", background: "#181818",
+                      border: "1px solid rgba(255,173,70,0.4)", borderRadius: "12px",
+                      padding: "15px", zIndex: 999999, color: "white",
+                    }}>
+                      <div className="notifications-header">
+                        <h3>Powiadomienia</h3>
+                        <span>Ostatnie aktywności</span>
+                      </div>
+                      <p>Witaj w PreCORD! Twój serwer jest gotowy.</p>
+                    </div>
+                  )}
+                </div>
+                <Users size={20} />
+                <button
+  type="button"
+  className={`chat-tool-button ${searchOpen ? "active" : ""}`}
+  title="Szukaj na serwerze"
+  onClick={() => {
+  setSearchOpen((open) => {
+    if (open) setSearchQuery("");
+    return !open;
+  });
+}}
+>
+  <Search size={19} />
+</button>
+              </div>
+            </div>
+
+                        {searchOpen && (
+              <div className="server-search-box">
+                <Search size={17} />
+                <input
+                  type="text"
+                  placeholder="Szukaj wiadomości na tym serwerze..."
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchOpen(false);
+                  }}
+                  title="Zamknij wyszukiwanie"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            <div className="messages-area">
+              {searchQuery.trim() ? (
+                <>
+                  <div className="welcome-message">
+                    <h1>Wyniki wyszukiwania</h1>
+                    <p>Znaleziono: {searchResults.length}</p>
+                  </div>
+                  {searchResults.map((msg) => (
+                    <div className="message" key={`${msg.channel}-${msg.id}`} onClick={() => {
+                      setActiveChannel(msg.channel);
+                      setSearchQuery("");
+                      setEditingMessageId(null);
+                    }} style={{ cursor: "pointer" }}>
+                      <div className="message-avatar">
+                        {msg.avatar || (msg.isOwn && avatar) ? <img src={msg.avatar || avatar} alt="Avatar" /> : msg.name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="message-content">
+                        <div className="message-meta">
+                          <strong>{msg.name}</strong>
+                          <span>{msg.time} · #{msg.channel}</span>
+                        </div>
+                        <p>{renderMessageWithEmojis(msg.text, activeServerId)}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {searchResults.length === 0 && <p>Nie znaleziono żadnych wiadomości.</p>}
+                </>
+              ) : (
+                <>
+                  <div className="welcome-message">
+                    <div className="welcome-icon"><MessageCircle size={30} /></div>
+                    <h1>Witaj na #{activeChannel}!</h1>
+                    <p>To początek tej rozmowy. Napisz coś!</p>
+                  </div>
+
+                  {databaseMessages.map((dbMessage) => {
+  const localMessage = (channelMessages[activeChannel] || []).find(
+    (item) => String(item.id) === String(dbMessage.id)
+  );
+
+  const author =
+    dbMessage.user_id === session?.user?.id
+      ? currentUser
+      : databaseMembers.find((member) => member.id === dbMessage.user_id);
+
+  const msg = {
+    ...(localMessage || {}),
+    id: dbMessage.id,
+    name: author?.name || "Użytkownik",
+    avatar: author?.avatar || "",
+    isOwn: dbMessage.user_id === session?.user?.id,
+    time: new Date(dbMessage.created_at).toLocaleTimeString("pl-PL", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+    text: dbMessage.content,
+    attachment: localMessage?.attachment || null,
+    replyTo: localMessage?.replyTo || null,
+    reactions: localMessage?.reactions || [],
+    edited: Boolean(dbMessage.edited_at) || Boolean(localMessage?.edited),
+  };
+
+  const reactions = msg.reactions || [];
+
+  return (
+                      <div className={`message ${msg.isOwn ? "precord-own-message" : ""}`} key={msg.id} onContextMenu={(event) => openMessageContextMenu(event, msg, "channel")}>
+                        <div className="message-avatar">
+                          {msg.avatar || (msg.isOwn && avatar) ? <img src={msg.avatar || avatar} alt="Avatar" /> : msg.name.charAt(0).toUpperCase()}
+                        </div>
+
+                        <div className="message-content">
+                          <div className="message-meta">
+                            <strong>{msg.name}</strong>
+                            <span>{msg.time}</span>
+                          </div>
+
+                          {msg.replyTo && (
+                            <div className="precord-reply-preview">
+                              <Reply size={13} /> <strong>{msg.replyTo.name}</strong>
+                              <span>{msg.replyTo.text}</span>
+                            </div>
+                          )}
+                          {msg.attachment && (
+                            <div className="precord-message-attachment">
+                              <img src={msg.attachment.data} alt={msg.attachment.name} />
+                              <span>{msg.attachment.name}</span>
+                            </div>
+                          )}
+                          {editingMessageId === msg.id ? (
+                            <div className="message-edit">
+                              <input
+                                value={editedMessageText}
+                                onChange={(event) => setEditedMessageText(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter") saveEditedMessage();
+                                  if (event.key === "Escape") {
+                                    setEditingMessageId(null);
+                                    setEditedMessageText("");
+                                  }
+                                }}
+                                autoFocus
+                              />
+                              <button onClick={saveEditedMessage}>Zapisz</button>
+                              <button onClick={() => {
+                                setEditingMessageId(null);
+                                setEditedMessageText("");
+                              }}>Anuluj</button>
+                            </div>
+                          ) : (
+        msg.text && (
+  <p>
+    {msg.text.split(/(:[a-zA-Z0-9_]+:|@[a-zA-Z0-9_]+)/g).map((part, index) => {
+      const emoji = (serverEmojis[activeServer.id] || []).find(
+        (item) => item.name.toLowerCase() === part.slice(1, -1).toLowerCase()
+      );
+
+      const mentionedMember = part.startsWith("@")
+        ? serverMembers.find(
+            (member) =>
+              member.uniqueUsername?.toLowerCase() ===
+              part.slice(1).toLowerCase()
+          )
+        : null;
+
+      if (emoji) {
+        return (
+          <img
+            key={index}
+            src={emoji.image}
+            alt={part}
+            title={part}
+            className="custom-message-emoji"
+          />
+        );
+      }
+
+      if (mentionedMember) {
+        return (
+          <span key={index} className="precord-mention">
+            {part}
+          </span>
+        );
+      }
+
+      return <span key={index}>{part}</span>;
+    })}
+
+    {msg.edited && (
+      <span style={{ fontSize: 11, color: "#888", marginLeft: 6 }}>
+        (edytowano)
+      </span>
+    )}
+  </p>
+)
+                          )}
+
+                          <div className="message-reactions">
+                            {reactions.map((emoji) => (
+                              <button key={emoji} type="button" className="reaction-button reacted" onClick={() => toggleReaction(msg.id, emoji)}>
+                                {emoji} 1
+                              </button>
+                            ))}
+                            <div className="reaction-picker-wrapper">
+                              <button type="button" className="reaction-add-button" title="Dodaj reakcję" onClick={() => setReactionPickerOpen(reactionPickerOpen === msg.id ? null : msg.id)}>
+                                <Smile size={16} />
+                              </button>
+                              {reactionPickerOpen === msg.id && (
+                                <div className="reaction-picker">
+                                  {availableReactions.map((emoji) => (
+                                    <button type="button" key={emoji} onClick={() => toggleReaction(msg.id, emoji)}>{emoji}</button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {msg.isOwn && (
+                            <div className="precord-hover-actions">
+                              {editingMessageId !== msg.id && (
+                                <button type="button" title="Edytuj wiadomość" onClick={() => startEditing(msg)}>
+                                  <Pencil size={14} />
+                                </button>
+                              )}
+                              <button type="button" title="Usuń wiadomość" onClick={() => deleteMessage(msg.id)}>
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+
+            {channelReplyTo && (
+              <div className="precord-reply-composer">
+                <span>Odpowiadasz: <strong>{channelReplyTo.name}</strong> — {channelReplyTo.text || channelReplyTo.attachment?.name || "Załącznik"}</span>
+                <button type="button" onClick={() => setChannelReplyTo(null)} title="Anuluj odpowiedź"><X size={14} /></button>
+              </div>
+            )}
+            {pendingAttachment && (
+              <div className="precord-attachment-pending">
+                <Paperclip size={14} /> {pendingAttachment.name}
+                <button type="button" onClick={() => setPendingAttachment(null)}><X size={14} /></button>
+              </div>
+            )}
+
+            <div className="message-composer-wrap">
+  {mentionQuery !== null && (
+    <div className="mention-suggestions">
+      {serverMembers
+        .filter((member) =>
+          member.uniqueUsername
+            ?.toLowerCase()
+            .startsWith(mentionQuery.toLowerCase())
+        )
+        .map((member) => (
+          <button
+            key={member.id}
+            type="button"
+            onClick={() => {
+              const updatedMessage = message.replace(
+                /(?:^|\s)@[a-zA-Z0-9_]*$/,
+                (match) =>
+                  match.replace(
+                    /@[a-zA-Z0-9_]*$/,
+                    `@${member.uniqueUsername} `
+                  )
+              );
+
+              setMessage(updatedMessage);
+              setMentionQuery(null);
+            }}
+          >
+            <div className="mention-avatar">
+              {(member.id === session?.user?.id ? avatar : member.avatar) ? (
+                <img
+                  src={member.id === session?.user?.id ? avatar : member.avatar}
+                  alt=""
+                />
+              ) : (
+                member.name.charAt(0).toUpperCase()
+              )}
+            </div>
+
+            <div className="mention-user-info">
+              <strong>{member.name}</strong>
+              <span>@{member.uniqueUsername}</span>
+            </div>
+          </button>
+        ))}
+    </div>
+  )}
+
+  <div className="message-input-area">
+    <input
+      ref={attachmentInputRef}
+      type="file"
+      accept="image/*"
+      onChange={handleAttachmentChange}
+      style={{ display: "none" }}
+    />
+
+    <button
+      className="add-attachment"
+      type="button"
+      title="Dodaj obraz"
+      onClick={() => attachmentInputRef.current?.click()}
+    >
+      <Plus size={22} />
+    </button>
+
+    <input
+      value={message}
+      onChange={(event) => {
+        const value = event.target.value;
+        setMessage(value);
+
+        const match = value.match(/(?:^|\s)@([a-zA-Z0-9_]*)$/);
+        setMentionQuery(match ? match[1] : null);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") sendMessage();
+      }}
+      placeholder={`Napisz na #${activeChannel}...`}
+    />
+
+    <button className="send-button" onClick={sendMessage}>
+      <Send size={19} />
+    </button>
+  </div>
+</div>
+
+          </section>
+
+          <aside className="members-panel">
+            <h3>UŻYTKOWNICY — {serverMembers.length}</h3>
+            
+  
+{(() => {
+const visibleMembers = serverMembers.map((member) => ({
+  ...member,
+  status:
+    member.id === session?.user?.id
+      ? userStatus
+      : onlineUserIds.includes(member.id)
+        ? member.status
+        : "invisible",
+}));
+
+const invisibleMembers = visibleMembers.filter(
+  (member) =>
+    (member.id === session?.user?.id ? userStatus : member.status) ===
+    "invisible"
+);
+
+const onlineMembers = visibleMembers.filter(
+  (member) =>
+    (member.id === session?.user?.id ? userStatus : member.status) !==
+    "invisible"
+);
+
+const roles = activeServer?.roles || [];
+
+const groups = roles
+  .map((role) => ({
+    id: role.id,
+    name: role.name,
+    color: role.color,
+    members: onlineMembers.filter((member) => {
+    
+
+const assignedRoles =
+  activeServer?.memberRoles?.[member.id] || [];
+
+const highestRole = roles.find((item) =>
+  assignedRoles.includes(item.id)
+);
+
+return highestRole?.id === role.id;
+      }),
+    }))
+    .filter((group) => group.members.length > 0);
+
+
+const unassignedMembers = onlineMembers.filter((member) => {
+  const assignedRoles =
+    activeServer?.memberRoles?.[member.id] || [];
+
+  return !roles.some((role) => assignedRoles.includes(role.id));
+});
+
+
+  if (unassignedMembers.length > 0) {
+    groups.push({
+      id: "no-role",
+      name: "UŻYTKOWNICY",
+      color: "#999",
+      members: unassignedMembers,
+    });
+  }
+
+  if (invisibleMembers.length > 0) {
+  groups.push({
+    id: "invisible",
+    name: "NIEWIDOCZNY",
+    color: "#777777",
+    members: invisibleMembers,
+  });
+}
+
+  return groups.map((group) => (
+    <div key={group.id} style={{ marginBottom: 14 }}>
+      <div
+        style={{
+          color: group.color,
+          fontSize: 11,
+          fontWeight: 700,
+          letterSpacing: 0.8,
+          marginBottom: 7,
+          paddingLeft: 3,
+        }}
+      >
+        {group.name.toUpperCase()} — {group.members.length}
+      </div>
+
+      {group.members.map((member) => (
+        <div
+          className="member"
+          key={member.id}
+          onClick={() =>
+            setSelectedMember(
+              selectedMember === member.id ? null : member.id
+            )
+          }
+          style={{ cursor: "pointer" }}
+        >
+        <div className="member-avatar">
+  {member.avatar ? (
+    <img src={member.avatar} alt="Avatar" />
+  ) : (
+    <span className="default-avatar-letter">
+      {member.name.charAt(0).toUpperCase()}
+    </span>
+  )}
+
+  <span
+    className={`status-dot ${member.status}`}
+  />
+</div>
+
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+            }}
+          >
+            <span>
+              {member.id === currentUserId ? username : member.name}
+            </span>
+
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 4,
+              }}
+            >
+              {roles
+                .filter((role) =>
+                  (activeServer?.memberRoles?.[member.id] || []).includes(
+                    role.id
+                  )
+                )
+                .map((role) => (
+                  <span
+                    key={role.id}
+                    style={{
+                      color: role.color,
+                      border: `1px solid ${role.color}66`,
+                      background: `${role.color}15`,
+                      borderRadius: 4,
+                      padding: "2px 6px",
+                      fontSize: 10,
+                    }}
+                  >
+                    {role.name}
+                  </span>
+                ))}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  ));
+})()}
+  
+
+            {selectedMember && (
+              <div
+                style={{
+                  marginTop: 15,
+                  padding: 15,
+                  background: "#191919",
+                  border: "1px solid #444",
+                  borderRadius: 9,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: 15,
+                  }}
+                >
+                 <strong>
+  {serverMembers.find((member) => member.id === selectedMember)?.id === currentUserId
+    ? username
+    : serverMembers.find((member) => member.id === selectedMember)?.name || selectedMember}
+</strong>
+
+                  <button
+                    onClick={() => setSelectedMember(null)}
+                    style={{
+                      background: "transparent",
+                      border: 0,
+                      color: "#999",
+                      cursor: "pointer",
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+{hasServerPermission("manageRoles") &&
+  canManageMember(selectedMember) &&
+  selectedMember !== currentUserId &&
+  selectedMember !== activeServer?.ownerId && (
+    <button
+      onClick={() => setShowMemberRoles(true)}
+      style={{
+        width: "100%",
+        padding: 10,
+        background: "#292929",
+        color: "#ffad46",
+        border: "1px solid #444",
+        borderRadius: 7,
+        cursor: "pointer",
+        textAlign: "left",
+      }}
+    >
+      <Shield size={16} style={{ marginRight: 8 }} />
+      Zarządzaj rolami
+    </button>
+  )}
+
+{hasServerPermission("muteMembers") &&
+  canManageMember(selectedMember) &&
+  selectedMember !== currentUserId &&
+  selectedMember !== activeServer?.ownerId && (
+    <button
+      onClick={() => muteServerMember(selectedMember)}
+      style={{
+        width: "100%",
+        padding: 10,
+        marginTop: 9,
+        background: (mutedMembers[activeServerId] || []).some(
+          (item) =>
+            item.id === selectedMember &&
+            (item.until === null || item.until > Date.now())
+        )
+          ? "#292929"
+          : "#302817",
+        color: (mutedMembers[activeServerId] || []).some(
+          (item) =>
+            item.id === selectedMember &&
+            (item.until === null || item.until > Date.now())
+        )
+          ? "#aaa"
+          : "#ffad46",
+        border: "1px solid #66502b",
+        borderRadius: 7,
+        cursor: "pointer",
+        textAlign: "left",
+      }}
+    >
+      <Shield size={16} style={{ marginRight: 8 }} />
+      {(mutedMembers[activeServerId] || []).some(
+        (item) =>
+          item.id === selectedMember &&
+          (item.until === null || item.until > Date.now())
+      )
+        ? "Odcisz użytkownika"
+        : "Wycisz użytkownika"}
+    </button>
+  )}
+
+
+  <button
+  onClick={() => toggleBlockedUser(selectedMember)}
+  style={{
+    width: "100%",
+    padding: 10,
+    marginTop: 9,
+    background: blockedUsers.includes(selectedMember)
+      ? "#292929"
+      : "#301d1d",
+    color: blockedUsers.includes(selectedMember)
+      ? "#aaa"
+      : "#ff7777",
+    border: "1px solid #663535",
+    borderRadius: 7,
+    cursor: "pointer",
+    textAlign: "left",
+  }}
+>
+  <Shield size={16} style={{ marginRight: 8 }} />
+  {blockedUsers.includes(selectedMember)
+    ? "Odblokuj użytkownika"
+    : "Zablokuj użytkownika"}
+</button>
+
+
+{hasServerPermission("banMembers") &&
+  canManageMember(selectedMember) &&
+  selectedMember !== currentUserId &&
+  selectedMember !== activeServer?.ownerId && (
+    <button
+      onClick={() => banServerMember(selectedMember)}
+      style={{
+        width: "100%",
+        padding: 10,
+        marginTop: 9,
+        background: "#301d20",
+        color: "#ff6868",
+        border: "1px solid #71383d",
+        borderRadius: 7,
+        cursor: "pointer",
+        textAlign: "left",
+      }}
+    >
+      <Shield size={16} style={{ marginRight: 8 }} />
+      Zbanuj użytkownika
+    </button>
+  )}
+
+
+               {hasServerPermission("kickMembers") &&
+  canManageMember(selectedMember) &&
+  selectedMember !== currentUserId &&
+  selectedMember !== activeServer?.ownerId && (
+    <button
+      onClick={() => kickServerMember(selectedMember)}
+      style={{
+        width: "100%",
+        padding: 10,
+        marginTop: 9,
+        background: "#351b1b",
+        color: "#ff5555",
+        border: "1px solid #713333",
+        borderRadius: 7,
+        cursor: "pointer",
+        textAlign: "left",
+      }}
+    >
+      <Trash2 size={16} style={{ marginRight: 8 }} />
+      Wyrzuć z serwera
+    </button>
+  )}
+{showMemberRoles && selectedMember && (
+  <>
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        marginBottom: 15,
+      }}
+    >
+      <strong>Zarządzaj rolami</strong>
+
+      <button
+        onClick={() => setShowMemberRoles(false)}
+        style={{
+          background: "transparent",
+          border: 0,
+          color: "#aaa",
+          cursor: "pointer",
+        }}
+      >
+        ✕
+      </button>
+    </div>
+   
+
+<p style={{ color: "#999", fontSize: 12, marginBottom: 12 }}>
+  Członek: {serverMembers.find((member) => member.id === selectedMember)?.id === currentUserId
+    ? username
+    : serverMembers.find((member) => member.id === selectedMember)?.name || selectedMember}
+</p>
+
+    {(activeServer?.roles || []).length === 0 ? (
+      <p style={{ color: "#888" }}>Nie utworzono jeszcze żadnych ról.</p>
+    ) : (
+      (activeServer.roles || []).map((role) => (
+        <label
+          key={role.id}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: "9px 0",
+            color: role.color,
+            cursor: "pointer",
+          }}
+        >
+          <input
+  type="checkbox"
+  checked={(activeServer.memberRoles?.[selectedMember] || []).includes(role.id)}
+  onClick={(event) => event.stopPropagation()}
+  onChange={() => toggleMemberRole(selectedMember, role.id)}
+/>
+          {role.name}
+        </label>
+      ))
+    )}
+   </>
+)}
+              </div>
+            )}
+          </aside>
+        </main>
+      ) : (
+        <main className="main-layout">
+          <section className="chat-panel">
+            <div className="messages-area dm-welcome">
+              <div className="welcome-message">
+                <div className="welcome-icon"><Users size={30} /></div>
+                <h1>Nie masz jeszcze żadnego serwera</h1>
+                <p>Utwórz własny serwer, aby rozpocząć rozmowy.</p>
+                <button
+                  type="button"
+                  className="save-profile-button"
+                  onClick={() => setCreateServerOpen(true)}
+                  style={{ marginTop: 16, padding: "11px 18px", display: "inline-flex", alignItems: "center", gap: 8 }}
+                >
+                  <Plus size={17} /> Utwórz pierwszy serwer
+                </button>
+              </div>
+            </div>
+          </section>
+        </main>
+      )}
+      
+
+      <style>{`
+        .precord-message-context-menu button {
+          display:flex; align-items:center; gap:9px; width:100%; padding:9px 10px;
+          color:#eee; background:transparent; border:0; border-radius:6px; text-align:left;
+          cursor:pointer; font:inherit; font-size:13px;
+        }
+        .precord-message-context-menu button:hover { background:#34302a; color:#ffad46; }
+        .precord-reply-preview {
+          display:flex; align-items:center; gap:6px; max-width:100%; overflow:hidden;
+          margin:3px 0 7px; padding:6px 9px; border-left:2px solid #ffad46;
+          background:#242424; border-radius:0 6px 6px 0; color:#aaa; font-size:12px;
+        }
+        .precord-reply-preview strong { color:#ffbd70; flex-shrink:0; }
+        .precord-reply-preview span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .precord-message-attachment { display:grid; gap:5px; margin-top:7px; color:#999; font-size:11px; }
+        .precord-message-attachment img { max-width:min(360px,100%); max-height:280px; object-fit:contain; border-radius:8px; border:1px solid #383838; }
+        .precord-reply-composer,.precord-attachment-pending {
+          display:flex; align-items:center; justify-content:space-between; gap:10px;
+          padding:8px 12px; margin:0 14px 7px; border-left:2px solid #ffad46;
+          background:#222; color:#bbb; border-radius:5px; font-size:12px;
+        }
+        .precord-reply-composer span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .precord-reply-composer strong { color:#ffbd70; }
+        .precord-reply-composer button,.precord-attachment-pending button {
+          display:flex; align-items:center; border:0; background:transparent; color:#aaa; cursor:pointer;
+        }
+      `}</style>
+
+{messageContextMenu && (
+  <div
+    className="precord-message-context-backdrop"
+    onClick={() => setMessageContextMenu(null)}
+    onContextMenu={(event) => {
+      event.preventDefault();
+      setMessageContextMenu(null);
+    }}
+    style={{ position: "fixed", inset: 0, zIndex: 100000 }}
+  >
+    <div
+      className="precord-message-context-menu"
+      style={{
+        position: "fixed",
+        left: messageContextMenu.x,
+        top: messageContextMenu.y,
+        minWidth: 190,
+        padding: 6,
+        borderRadius: 9,
+        border: "1px solid #444",
+        background: "#202020",
+        boxShadow: "0 12px 35px #0009",
+        display: "grid",
+        gap: 3,
+        zIndex: 100001,
+      }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <button
+        type="button"
+        onClick={() => replyToMessage(messageContextMenu.message, messageContextMenu.source)}
+      >
+        <Reply size={14} /> Odpowiedz
+      </button>
+
+      <button
+        type="button"
+        onClick={() => copyMessageText(messageContextMenu.message)}
+      >
+        <Copy size={14} /> Kopiuj treść
+      </button>
+
+      {messageContextMenu.source === "channel" &&
+        (messageContextMenu.message.isOwn || hasServerPermission("manageMessages")) && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                startEditing(messageContextMenu.message);
+                setMessageContextMenu(null);
+              }}
+            >
+              <Pencil size={14} /> Edytuj
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                deleteMessage(messageContextMenu.message.id);
+                setMessageContextMenu(null);
+              }}
+            >
+              <Trash2 size={14} /> Usuń
+            </button>
+          </>
+        )}
+
+      {messageContextMenu.message.isOwn &&
+        messageContextMenu.source === "dm" && (
+          <button
+            type="button"
+            onClick={() => {
+              deleteDMMessage(messageContextMenu.message.id);
+              setMessageContextMenu(null);
+            }}
+          >
+            <Trash2 size={14} /> Usuń
+          </button>
+        )}
+    </div>
+  </div>
+)}
+
+      {/* DODAWANIE ZNAJOMEGO */}
+      {newDMOpen && (
+        <div className="modal-overlay" onClick={closeNewDMModal}>
+          <div className="edit-profile-modal" onClick={(event) => event.stopPropagation()} style={{ width: "min(440px, calc(100vw - 32px))", maxHeight: "80vh", overflowY: "auto", position: "relative" }}>
+            <button type="button" onClick={closeNewDMModal} title="Zamknij" style={{ position: "absolute", top: 16, right: 16, background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}>
+              <X size={19} />
+            </button>
+            <h2>Dodaj znajomego</h2>
+            <p>Wyszukaj użytkownika po jego unikalnym identyfikatorze.</p>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 10, background: "#202020", border: "1px solid #393939", borderRadius: 9, padding: "0 12px", margin: "18px 0 10px" }}>
+              <Search size={18} color="#999" />
+              <input
+                type="text"
+                value={dmUserSearch}
+                onChange={(event) => {
+                  setDmUserSearch(event.target.value);
+                  setFriendRequestError("");
+                  setFriendRequestMessage("");
+                  setUserLookupResult(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") lookupUser();
+                }}
+                placeholder="@nazwa_użytkownika"
+                autoFocus
+                style={{ flex: 1, minWidth: 0, background: "transparent", border: 0, outline: "none", color: "#fff", padding: "12px 0" }}
+              />
+            </div>
+
+            <button type="button" onClick={lookupUser} style={{ width: "100%", padding: 10, border: "1px solid #444", borderRadius: 8, background: "#292929", color: "#ddd", cursor: "pointer", marginBottom: 12 }}>
+              <Search size={15} style={{ verticalAlign: "middle", marginRight: 7 }} />
+              Wyszukaj użytkownika
+            </button>
+
+            {userLookupResult && (
+              <div style={{ padding: 12, borderRadius: 9, background: "#242424", border: "1px solid #444", marginBottom: 12 }}>
+                <strong>{userLookupResult.name}</strong>
+                <p style={{ color: "#aaa", margin: "4px 0" }}>{userLookupResult.tag}</p>
+                <span style={{ color: "#ffad46", fontSize: 12 }}>{userLookupResult.state}</span>
+              </div>
+            )}
+
+            <p style={{ fontSize: 12, color: "#888", margin: "0 0 16px" }}>
+              Przykład: @olek_4821. Globalne wyszukiwanie kont będzie dostępne po podłączeniu backendu.
+            </p>
+
+            {friendRequestError && <div style={{ color: "#ff7777", background: "rgba(255,70,70,0.08)", border: "1px solid rgba(255,70,70,0.25)", borderRadius: 8, padding: 10, marginBottom: 12, fontSize: 13 }}>{friendRequestError}</div>}
+            {friendRequestMessage && <div style={{ color: "#3ed58b", background: "rgba(62,213,139,0.08)", border: "1px solid rgba(62,213,139,0.25)", borderRadius: 8, padding: 10, marginBottom: 12, fontSize: 13 }}>{friendRequestMessage}</div>}
+
+            <button type="button" onClick={sendFriendRequest} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 9, width: "100%", padding: 12, border: 0, borderRadius: 9, background: "#ffad46", color: "#171717", fontWeight: 700, cursor: "pointer" }}>
+              <UserPlus size={17} /> Wyślij zaproszenie
+            </button>
+
+            <div style={{ marginTop: 16, padding: 13, border: "1px dashed rgba(255,173,70,0.4)", borderRadius: 9, background: "rgba(255,173,70,0.04)" }}>
+              <strong style={{ display: "block", fontSize: 13, marginBottom: 6 }}>Tryb testowy</strong>
+              <p style={{ fontSize: 12, color: "#999", margin: "0 0 10px" }}>Dodaj przykładowe zaproszenie, aby przetestować akceptowanie i odrzucanie.</p>
+              <button type="button" onClick={simulateIncomingFriendRequest} style={{ width: "100%", padding: 10, border: "1px solid rgba(255,173,70,0.4)", borderRadius: 8, background: "rgba(255,173,70,0.1)", color: "#ffad46", fontWeight: 600, cursor: "pointer" }}>
+                <UserPlus size={15} style={{ verticalAlign: "middle", marginRight: 7 }} />
+                Symuluj otrzymane zaproszenie
+              </button>
+            </div>
+
+            {friendRequests.length > 0 && (
+              <div style={{ marginTop: 24 }}>
+                <h3 style={{ fontSize: 12, color: "#aaa", letterSpacing: "0.7px", marginBottom: 10 }}>WYSŁANE ZAPROSZENIA — {friendRequests.length}</h3>
+                {friendRequests.map((request) => (
+                  <div key={request.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: 11, border: "1px solid #333", borderRadius: 9, marginBottom: 7, background: "#202020" }}>
+                    <UserPlus size={16} color="#ffad46" />
+                    <div style={{ flex: 1 }}>
+                      <strong style={{ display: "block", fontSize: 13 }}>{request.tag}</strong>
+                      <span style={{ fontSize: 11, color: "#e9aa38" }}>Oczekuje na akceptację</span>
+                    </div>
+                    <button type="button" title="Anuluj" onClick={() => cancelFriendRequest(request.id)} style={{ background: "transparent", border: 0, color: "#999", cursor: "pointer" }}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* POTWIERDZENIE USUNIĘCIA ROZMOWY */}
+      {deleteDMConfirm && (
+        <div className="modal-overlay" onClick={() => setDeleteDMConfirm(null)}>
+          <div className="edit-profile-modal create-channel-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="delete-confirm-icon"><Trash2 size={24} /></div>
+            <h2>Usuń rozmowę</h2>
+            <p>Czy na pewno chcesz usunąć rozmowę z <strong>{deleteDMConfirm.name}</strong>? Usunięta rozmowa zniknie z Twojej listy.</p>
+            <div className="modal-actions">
+              <button onClick={() => setDeleteDMConfirm(null)}>Anuluj</button>
+              <button className="delete-confirm-button" onClick={confirmDeleteDMConversation}>Usuń rozmowę</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PODGLĄD PROFILU */}
+      {profileViewUser && (
+        <div className="modal-overlay" onClick={() => setProfileViewUser(null)}>
+          <div className="edit-profile-modal" onClick={(event) => event.stopPropagation()} style={{ width: "min(400px, calc(100vw - 32px))", position: "relative", textAlign: "center" }}>
+            <button type="button" onClick={() => setProfileViewUser(null)} style={{ position: "absolute", top: 14, right: 14, background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}>
+              <X size={19} />
+            </button>
+            <div style={{ width: 90, height: 90, borderRadius: "50%", margin: "10px auto 14px", background: "#393939", border: "2px solid #ffad46", display: "grid", placeItems: "center", fontSize: 36, fontWeight: 700 }}>
+              {(profileViewUser.name || "?").charAt(0).toUpperCase()}
+            </div>
+            <h2 style={{ marginBottom: 5 }}>{profileViewUser.name}</h2>
+            <p style={{ color: "#ffad46", margin: "0 0 10px" }}>{profileViewUser.tag || "Brak identyfikatora"}</p>
+            <p style={{ color: "#aaa", fontSize: 13 }}>Profil użytkownika PreCORD</p>
+            <p style={{ color: "#888", fontSize: 12 }}>Status: {statusLabels[profileViewUser.status || "offline"]}</p>
+            <p style={{ color: "#888", fontSize: 12 }}>
+              {profileViewUser.status === "online" ? "Aktywny/a teraz" : formatLastSeen(profileViewUser.lastSeen)}
+            </p>
+
+            <div className="modal-actions" style={{ justifyContent: "center", flexWrap: "wrap" }}>
+              {profileViewUser.tag && (
+                <button onClick={() => copyText(profileViewUser.tag, "Skopiowano identyfikator!")}>
+                  <Copy size={15} style={{ verticalAlign: "middle", marginRight: 5 }} /> Kopiuj ID
+                </button>
+              )}
+              <button onClick={() => {
+                openFriendDM(profileViewUser);
+                setProfileViewUser(null);
+                setActiveNavigation("dm");
+              }}>
+                <MessageCircle size={15} style={{ verticalAlign: "middle", marginRight: 5 }} /> Wiadomość
+              </button>
+              {friends.some((item) => item.tag === profileViewUser.tag) && (
+                <button onClick={() => removeFriend(profileViewUser)} style={{ color: "#ff7777" }}>
+                  Usuń znajomego
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* USTAWIENIA */}
+      {settingsOpen && (
+        <div className="modal-overlay" onClick={() => setSettingsOpen(false)}>
+          <div className="edit-profile-modal" onClick={(event) => event.stopPropagation()} style={{ width: "min(480px, calc(100vw - 32px))", position: "relative" }}>
+            <button type="button" onClick={() => setSettingsOpen(false)} style={{ position: "absolute", top: 16, right: 16, background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}>
+              <X size={19} />
+            </button>
+            <h2>Ustawienia PreCORD</h2>
+            <p>Dostosuj działanie aplikacji do swoich potrzeb.</p>
+
+            {[
+              { key: "notifications", title: "Powiadomienia", description: "Włącz lub wyłącz powiadomienia aplikacji", icon: Bell },
+              { key: "friendRequests", title: "Zaproszenia do znajomych", description: "Zezwalaj na wysyłanie zaproszeń w prototypie", icon: UserPlus },
+              { key: "showOnlineStatus", title: "Pokazuj status", description: "Pozwól wyświetlać Twój status dostępności", icon: Eye },
+              { key: "compactMode", title: "Kompaktowy interfejs", description: "Włącz bardziej zwartą prezentację elementów", icon: Settings },
+              { key: "sound", title: "Dźwięki", description: "Preferencja dźwięków (obsługa później)", icon: Volume2 },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.key} style={{ display: "flex", alignItems: "center", gap: 12, padding: "13px 0", borderBottom: "1px solid #333" }}>
+                  <Icon size={19} color="#ffad46" />
+                  <div style={{ flex: 1 }}>
+                    <strong style={{ display: "block", fontSize: 14 }}>{item.title}</strong>
+                    <span style={{ color: "#888", fontSize: 12 }}>{item.description}</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings[item.key]}
+                    onClick={() => toggleSetting(item.key)}
+                    style={{
+                      width: 43, height: 24, borderRadius: 20, border: 0,
+                      background: settings[item.key] ? "#ffad46" : "#444",
+                      padding: 3, cursor: "pointer", position: "relative",
+                    }}
+                  >
+                    <span style={{
+                      display: "block", width: 18, height: 18, borderRadius: "50%",
+                      background: "#fff", transition: "transform 0.18s",
+                      transform: settings[item.key] ? "translateX(19px)" : "translateX(0)",
+                    }} />
+                  </button>
+                </div>
+              );
+            })}
+
+            <div className="modal-actions">
+              <button onClick={() => setSettingsOpen(false)}>Zamknij</button>
+              <button className="save-profile-button" onClick={() => {
+                localStorage.setItem("precord_settings", JSON.stringify(settings));
+                setSettingsOpen(false);
+              }}>Zapisz ustawienia</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDYCJA PROFILU */}
+      {editProfileOpen && (
+        <div className="modal-overlay" onClick={() => setEditProfileOpen(false)}>
+          <div className="edit-profile-modal" onClick={(event) => event.stopPropagation()}>
+            <h2>Edytuj profil</h2>
+            <p>Zmień swoją nazwę wyświetlaną w PreCORD.</p>
+
+            <div style={{ marginBottom: 18 }}>
+              {newAvatar ? (
+                <img src={newAvatar} alt="Podgląd avatara" style={{ width: 90, height: 90, borderRadius: "50%", objectFit: "cover", border: "2px solid #ffad46" }} />
+              ) : (
+                <div className="avatar">
+                  <span className="default-avatar-letter">{newUsername.charAt(0).toUpperCase()}</span>
+                  <span className={`profile-status-dot ${userStatus}`} />
+                </div>
+              )}
+            </div>
+
+            <label>ZDJĘCIE PROFILOWE</label>
+<div className="avatar-buttons-row">
+  <label className="avatar-upload-button">
+    <span>Wybierz zdjęcie</span>
+    <input
+      type="file"
+      accept="image/*"
+      onChange={(event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        if (!file.type.startsWith("image/")) {
+          showToast("Wybierz plik graficzny!", "error");
+          return;
+        }
+uploadAvatar(file).then((url) => {
+  if (url) {
+    setNewAvatar(url);
+  }
+});
+      }}
+    />
+  </label>
+
+  {newAvatar && (
+    <button
+      type="button"
+      className="reset-avatar-button"
+      onClick={() => setNewAvatar(null)}
+    >
+      Zresetuj zdjęcie profilowe
+    </button>
+  )}
+</div>
+
+
+
+            <label>NAZWA WYŚWIETLANA</label>
+            <input type="text" value={newUsername} onChange={(event) => setNewUsername(event.target.value)} placeholder="Wpisz nowy nick..." maxLength={24} />
+            <label>UNIKALNA NAZWA UŻYTKOWNIKA</label>
+<input
+  type="text"
+  value={uniqueUsername}
+  onChange={(event) =>
+    setUniqueUsername(
+      event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "")
+    )
+  }
+  placeholder="np. olek_123"
+  maxLength={20}
+/>
+<p style={{ fontSize: 11, color: "#888" }}>
+  Twój unikalny identyfikator: @{uniqueUsername}
+</p>
+            <label>OPIS PROFILU</label>
+            <textarea
+  value={newProfileDescription}
+  onChange={(event) => setNewProfileDescription(event.target.value)}
+  placeholder="Napisz coś o sobie..."
+  maxLength={100}
+/>
+<div style={{ textAlign: "right", fontSize: 11, color: "#888", marginTop: 4 }}>
+  {newProfileDescription.length}/100
+</div>
+
+            <label>TWÓJ STAŁY IDENTYFIKATOR</label>
+            <div className="profile-id-copy-row">
+              <input type="text" value={userTag} readOnly style={{ opacity: 0.65, cursor: "not-allowed" }} />
+              <button type="button" onClick={() => copyText(userTag, "Skopiowano identyfikator!")}>
+                <Copy size={15} />
+              </button>
+            </div>
+
+            <div className="modal-actions">
+              <button onClick={() => {
+                setEditProfileOpen(false);
+                setNewAvatar(avatar);
+              }}>Anuluj</button>
+            <button
+  className="save-profile-button"
+  onClick={() => {
+    if (!newUsername.trim()) {
+     showToast("Nazwa wyświetlana nie może być pusta!", "error");
+      return;
+    }
+
+if (uniqueUsername.trim().length < 3) {
+  showToast("@username musi mieć minimum 3 znaki!", "error");
+  return;
+}
+
+
+if (uniqueUsername.trim().length > 20) {
+  showToast("@username może mieć maksymalnie 20 znaków!", "error");
+  return;
+}
+
+if (!/[a-z0-9]/.test(uniqueUsername)) {
+  showToast("@username musi zawierać przynajmniej jedną literę lub cyfrę!", "error");
+  return;
+}
+    setUsername(newUsername.trim());
+    localStorage.setItem("precord_username", newUsername.trim());
+    setUniqueUsername(uniqueUsername.trim());
+    localStorage.setItem("precord_unique_username", uniqueUsername.trim());
+
+    setProfileDescription(newProfileDescription.trim().slice(0, 100));
+localStorage.setItem(
+  "precord_description",
+  newProfileDescription.trim().slice(0, 100)
+);
+
+setAvatar(newAvatar || "");
+localStorage.setItem("precord_avatar", newAvatar || "");
+
+    setEditProfileOpen(false);
+  }}
+
+  
+>
+  Zapisz zmiany
+</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      
+
+      {/* TWORZENIE SERWERA */}
+      {createServerOpen && (
+        <div className="modal-overlay" onClick={() => setCreateServerOpen(false)}>
+          <div className="edit-profile-modal create-channel-modal" onClick={(event) => event.stopPropagation()}>
+            <button type="button" onClick={() => setCreateServerOpen(false)} title="Zamknij" style={{ position: "absolute", top: 16, right: 16, background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}>
+              <X size={19} />
+            </button>
+            <h2>Utwórz serwer</h2>
+            <p>Stwórz własne miejsce do rozmów ze znajomymi.</p>
+
+            <label>IKONA SERWERA</label>
+
+<div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, margin: "12px 0 18px" }}>
+  <img
+    src={newServerIcon || "/precord-logo.png"}
+    alt="Podgląd ikony serwera"
+    style={{
+      width: 90,
+      height: 90,
+      borderRadius: 22,
+      objectFit: "cover",
+      background: "#292929",
+      border: "2px solid #ffad46",
+    }}
+  />
+
+  <label className="avatar-upload-button">
+    <span>Wybierz ikonę z komputera</span>
+    <input
+      type="file"
+      accept="image/*"
+      onChange={(event) => handleServerIconUpload(event, setNewServerIcon)}
+    />
+  </label>
+
+</div>
+
+            <label>NAZWA SERWERA</label>
+            <input
+              type="text"
+              value={newServerName}
+              onChange={(event) => setNewServerName(event.target.value)}
+              placeholder="np. Ekipa"
+              maxLength={40}
+              autoFocus
+            />
+
+            <label>OPIS SERWERA</label>
+            <textarea
+              value={newServerDescription}
+              onChange={(event) => setNewServerDescription(event.target.value)}
+              placeholder="Krótki opis serwera (opcjonalnie)"
+              maxLength={120}
+            />
+
+            <div className="modal-actions">
+              <button onClick={() => setCreateServerOpen(false)}>Anuluj</button>
+              <button className="save-profile-button" onClick={createServer}>Utwórz serwer</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ZAPRASZANIE OSÓB */}
+{inviteModalOpen && (
+  <div
+    className="modal-overlay"
+    onClick={() => setInviteModalOpen(false)}
+  >
+    <div
+      className="edit-profile-modal create-channel-modal"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <button
+        type="button"
+        onClick={() => setInviteModalOpen(false)}
+        title="Zamknij"
+        style={{
+          position: "absolute",
+          top: 16,
+          right: 16,
+          background: "transparent",
+          border: 0,
+          color: "#aaa",
+          cursor: "pointer",
+        }}
+      >
+        <X size={19} />
+      </button>
+
+      <h2>Zaproś osoby</h2>
+      <p>Udostępnij znajomym link, aby mogli dołączyć do serwera.</p>
+
+      <label>LINK ZAPROSZENIA</label>
+
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <input
+          type="text"
+          readOnly
+          value={`${window.location.origin}/invite/${generatedInvite}`}
+        />
+
+        <button
+          type="button"
+          className="save-profile-button"
+          onClick={() => {
+            navigator.clipboard.writeText(
+              `${window.location.origin}/invite/${generatedInvite}`
+            );
+          }}
+        >
+          <Copy size={16} />
+        </button>
+      </div>
+
+      <p style={{ fontSize: 12, color: "#888", marginTop: 14 }}>
+        Kod zaproszenia: {generatedInvite}
+      </p>
+
+      <div className="modal-actions">
+        <button onClick={() => setInviteModalOpen(false)}>
+          Zamknij
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+{/* USTAWIENIA SERWERA */}
+{serverSettingsOpen && activeServer && (
+  <div className="modal-overlay" onClick={() => setServerSettingsOpen(false)}>
+    <div
+      className="edit-profile-modal"
+      onClick={(event) => event.stopPropagation()}
+      style={{
+        width: "760px",
+        maxWidth: "95vw",
+        minHeight: 480,
+        padding: 0,
+        display: "flex",
+        overflow: "hidden",
+        position: "relative",
+      }}
+    >
+      {/* ZAMKNIJ */}
+      <button
+        type="button"
+        onClick={() => setServerSettingsOpen(false)}
+        title="Zamknij"
+        style={{
+          position: "absolute",
+          top: 16,
+          right: 16,
+          zIndex: 5,
+          background: "transparent",
+          border: 0,
+          color: "#aaa",
+          cursor: "pointer",
+        }}
+      >
+        <X size={19} />
+      </button>
+
+      {/* LEWE MENU */}
+      <div
+        style={{
+          width: 205,
+          minWidth: 205,
+          background: "#191919",
+          borderRight: "1px solid #333",
+          padding: "28px 12px",
+        }}
+      >
+        <p style={{ color: "#888", fontSize: 11, fontWeight: 700, padding: "0 10px", letterSpacing: 1 }}>
+          USTAWIENIA SERWERA
+        </p>
+
+        {[
+          { id: "general", label: "Ogólne" },
+          { id: "appearance", label: "Wygląd" },
+          { id: "emoji", label: "Emoji" },
+          { id: "permissions", label: "Role i uprawnienia" },
+          { id: "invites", label: "Zaproszenia" },
+          { id: "banned", label: "Zbanowani członkowie" },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveServerSettingsTab(tab.id)}
+            style={{
+              width: "100%",
+              display: "block",
+              textAlign: "left",
+              padding: "11px 12px",
+              marginTop: 5,
+              border: "none",
+              borderRadius: 7,
+              cursor: "pointer",
+              color: activeServerSettingsTab === tab.id ? "#ffad46" : "#aaa",
+              background: activeServerSettingsTab === tab.id ? "rgba(255,173,70,0.10)" : "transparent",
+              fontWeight: activeServerSettingsTab === tab.id ? 600 : 400,
+              fontSize: 13,
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* PRAWA ZAWARTOŚĆ */}
+      <div style={{ flex: 1, padding: "30px 28px", minWidth: 0 }}>
+        {activeServerSettingsTab === "general" && (
+          <>
+            <h2>Ogólne</h2>
+            <p>Zarządzaj podstawowymi informacjami o serwerze.</p>
+
+            <label>NAZWA SERWERA</label>
+            <input
+              type="text"
+              value={editingServerName}
+              onChange={(event) => setEditingServerName(event.target.value)}
+              maxLength={40}
+            />
+
+            <label>OPIS SERWERA</label>
+            <textarea
+              value={editingServerDescription}
+              onChange={(event) => setEditingServerDescription(event.target.value)}
+              maxLength={120}
+            />
+
+
+<div className="modal-actions" style={{ marginTop: 18 }}>
+  <button
+    className="save-profile-button"
+    onClick={saveServerSettings}
+  >
+    Zapisz zmiany
+  </button>
+</div>
+
+
+
+{activeServer?.ownerId === session?.user?.id && (
+  <div style={{ marginTop: 35, borderTop: "1px solid #383838", paddingTop: 20 }}>
+    <h3 style={{ color: "#ff6464", fontSize: 15 }}>Strefa niebezpieczna</h3>
+    <p>Usunięcie serwera jest nieodwracalne.</p>
+    <button
+      className="delete-confirm-button"
+      onClick={() => setDeleteServerConfirm(true)}
+    >
+      <Trash2 size={14} style={{ verticalAlign: "middle", marginRight: 5 }} />
+      Usuń serwer
+    </button>
+  </div>
+)}
+          </>
+        )}
+
+{activeServerSettingsTab === "banned" && (
+  <>
+    <h2>Zbanowani członkowie</h2>
+    <p>Zarządzaj użytkownikami zbanowanymi na tym serwerze.</p>
+
+    <div style={{ marginTop: 22 }}>
+      {(bannedMembers[activeServerId] || []).length === 0 ? (
+        <p style={{ color: "#888" }}>
+          Na tym serwerze nie ma zbanowanych członków.
+        </p>
+      ) : (
+        (bannedMembers[activeServerId] || []).map((ban) => {
+          const member = members.find((item) => item.id === ban.id);
+
+          return (
+            <div
+              key={ban.id}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                padding: 12,
+                marginBottom: 8,
+                background: "#292929",
+                borderRadius: 8,
+              }}
+            >
+              <div>
+                <div>{member?.name || ban.id}</div>
+                <div style={{ color: "#999", fontSize: 12, marginTop: 4 }}>
+                  {ban.until === null
+                    ? "Ban bezterminowy"
+                    : `Ban do: ${new Date(ban.until).toLocaleString("pl-PL")}`}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBannedMembers((previous) => ({
+                    ...previous,
+                    [activeServerId]: (previous[activeServerId] || []).filter(
+                      (item) => item.id !== ban.id
+                    ),
+                  }));
+
+                  showToast("Użytkownik został odbanowany.", "success");
+                }}
+                style={{
+                  padding: "8px 12px",
+                  background: "rgba(62, 213, 139, 0.1)",
+                  color: "#3ed58b",
+                  border: "1px solid rgba(62, 213, 139, 0.3)",
+                  borderRadius: 7,
+                  cursor: "pointer",
+                }}
+              >
+                Odbanuj
+              </button>
+            </div>
+          );
+        })
+      )}
+    </div>
+  </>
+)}
+
+
+
+
+
+
+
+        {activeServerSettingsTab === "appearance" && (
+          <>
+            <h2>Wygląd</h2>
+            <p>Zmień wygląd i ikonę swojego serwera.</p>
+
+            <label>IKONA SERWERA</label>
+
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, margin: "20px 0" }}>
+              <img
+                src={editingServerIcon || "/precord-logo.png"}
+                alt="Podgląd ikony serwera"
+                style={{
+                  width: 100,
+                  height: 100,
+                  borderRadius: 22,
+                  objectFit: "cover",
+                  background: "#292929",
+                  border: "2px solid #ffad46",
+                }}
+              />
+
+              <label className="avatar-upload-button">
+                <span>Wybierz nową ikonę</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => handleServerIconUpload(event, setEditingServerIcon)}
+                />
+              </label>
+            </div>
+          </>
+        )}
+
+        {activeServerSettingsTab === "emoji" && (
+  <>
+    <h2>Emoji serwera</h2>
+    <p>Dodawaj i zarządzaj własnymi emoji.</p>
+
+    <div style={{ marginTop: 22 }}>
+      <label>NAZWA EMOJI</label>
+      <input
+        type="text"
+        placeholder="np. smile"
+        value={newServerEmojiName}
+        onChange={(event) => setNewServerEmojiName(event.target.value)}
+        maxLength={24}
+      />
+
+      <label>OBRAZ EMOJI</label>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 15, marginTop: 12 }}>
+        {newServerEmojiImage ? (
+          <img
+            src={newServerEmojiImage}
+            alt="Podgląd emoji"
+            style={{ width: 56, height: 56, objectFit: "contain" }}
+          />
+        ) : (
+          <div style={{
+            width: 56,
+            height: 56,
+            borderRadius: 10,
+            background: "#292929",
+            display: "grid",
+            placeItems: "center",
+            color: "#777",
+            fontSize: 12,
+          }}>
+            Brak
+          </div>
+        )}
+
+        <label className="avatar-upload-button">
+          <span>Wybierz obraz</span>
+          <input
+            type="file"
+            accept="image/*"
+            onChange={handleServerEmojiUpload}
+          />
+        </label>
+      </div>
+
+      <button
+        className="save-profile-button"
+        style={{ marginTop: 18 }}
+        onClick={addServerEmoji}
+      >
+        Dodaj emoji
+      </button>
+    </div>
+
+    <div style={{ borderTop: "1px solid #333", marginTop: 25, paddingTop: 18 }}>
+      <h3>Dodane emoji</h3>
+
+      {(serverEmojis[activeServer.id] || []).length === 0 ? (
+        <p style={{ color: "#888", marginTop: 15 }}>Nie dodano jeszcze żadnych emoji.</p>
+      ) : (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 15 }}>
+          {(serverEmojis[activeServer.id] || []).map((emoji) => (
+            <div
+              key={emoji.id}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: 9,
+                background: "#292929",
+                borderRadius: 9,
+              }}
+            >
+              <img
+                src={emoji.image}
+                alt={emoji.name}
+                title={emoji.name}
+                style={{ width: 30, height: 30, objectFit: "contain" }}
+              />
+              <span style={{ fontSize: 12 }}>{emoji.name}</span>
+              <button
+                type="button"
+                title="Usuń emoji"
+                onClick={() => deleteServerEmoji(emoji.id)}
+                style={{
+                  background: "transparent",
+                  border: 0,
+                  color: "#ff6464",
+                  cursor: "pointer",
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  </>
+)}
+
+
+
+
+{activeServerSettingsTab === "permissions" && (
+  <>
+    <h2>Role serwera</h2>
+
+    <p style={{ marginTop: 10, color: "#999" }}>
+      Twórz role i zarządzaj ich uprawnieniami.
+    </p>
+
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "minmax(220px, 0.8fr) minmax(280px, 1.5fr)",
+        gap: 20,
+        marginTop: 25,
+        alignItems: "start",
+      }}
+    >
+      {/* LEWA KOLUMNA */}
+      <div>
+        <div
+          style={{
+            padding: 18,
+            background: "#191919",
+            border: "1px solid #333",
+            borderRadius: 10,
+          }}
+        >
+          <h3 style={{ marginBottom: 15 }}>Utwórz nową rolę</h3>
+
+          <label style={{ display: "block", marginBottom: 8 }}>
+            Nazwa roli
+          </label>
+
+          <input
+            type="text"
+            value={newRoleName}
+            onChange={(e) => setNewRoleName(e.target.value)}
+            placeholder="Np. VIP, Grafik, Support..."
+            maxLength={32}
+            style={{
+              width: "100%",
+              padding: 12,
+              background: "#242424",
+              border: "1px solid #444",
+              borderRadius: 7,
+              color: "#fff",
+              outline: "none",
+              boxSizing: "border-box",
+            }}
+          />
+
+          <label style={{ display: "block", marginTop: 18, marginBottom: 8 }}>
+            Kolor roli
+          </label>
+
+          <input
+            type="color"
+            value={newRoleColor}
+            onChange={(e) => setNewRoleColor(e.target.value)}
+            style={{
+              width: 65,
+              height: 40,
+              padding: 3,
+              background: "#242424",
+              border: "1px solid #444",
+              borderRadius: 7,
+              cursor: "pointer",
+            }}
+          />
+
+          <button
+            onClick={createServerRole}
+            disabled={!newRoleName.trim()}
+            style={{
+              display: "block",
+              width: "100%",
+              marginTop: 18,
+              padding: 11,
+              background: newRoleName.trim() ? "#ffad46" : "#444",
+              color: "#171717",
+              border: "none",
+              borderRadius: 7,
+              fontWeight: 700,
+              cursor: newRoleName.trim() ? "pointer" : "not-allowed",
+            }}
+          >
+            + Utwórz rolę
+          </button>
+        </div>
+
+        <div
+          style={{
+            marginTop: 18,
+            padding: 18,
+            background: "#191919",
+            border: "1px solid #333",
+            borderRadius: 10,
+          }}
+        >
+          <h3 style={{ marginBottom: 15 }}>
+            Role ({(activeServer.roles || []).length})
+          </h3>
+
+          {(activeServer.roles || []).length === 0 ? (
+            <p style={{ color: "#888", fontSize: 13 }}>
+              Nie utworzono jeszcze żadnych ról.
+            </p>
+          ) : (
+            (activeServer.roles || []).map((role) => {
+              const isSelected =
+                role.id ===
+                ((activeServer.roles || []).find(
+                  (item) => item.id === selectedRoleId
+                ) || (activeServer.roles || [])[0]).id;
+
+              return (
+
+<div
+  key={role.id}
+  style={{
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 7,
+  }}
+>
+  <button
+    onClick={() => setSelectedRoleId(role.id)}
+    style={{
+      display: "flex",
+      alignItems: "center",
+      gap: 10,
+      flex: 1,
+      minWidth: 0,
+      padding: "12px 10px",
+      textAlign: "left",
+      background: isSelected ? "#30271e" : "#222",
+      border: isSelected
+        ? "1px solid #ffad46"
+        : "1px solid #383838",
+      borderRadius: 7,
+      color: role.color,
+      cursor: "pointer",
+    }}
+  >
+    <span
+      style={{
+        width: 9,
+        height: 9,
+        borderRadius: "50%",
+        background: role.color,
+      }}
+    />
+    <span style={{ flex: 1 }}>{role.name}</span>
+  </button>
+
+  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+    <button
+      type="button"
+      title="Przesuń rolę wyżej"
+      onClick={() => moveServerRole(role.id, -1)}
+      style={{
+        background: "#292929",
+        border: "1px solid #444",
+        borderRadius: 4,
+        color: "#fff",
+        cursor: "pointer",
+        padding: "2px 7px",
+      }}
+    >
+      ↑
+    </button>
+
+    <button
+      type="button"
+      title="Przesuń rolę niżej"
+      onClick={() => moveServerRole(role.id, 1)}
+      style={{
+        background: "#292929",
+        border: "1px solid #444",
+        borderRadius: 4,
+        color: "#fff",
+        cursor: "pointer",
+        padding: "2px 7px",
+      }}
+    >
+      ↓
+    </button>
+  </div>
+</div>
+
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* PRAWA KOLUMNA */}
+      <div
+        style={{
+          padding: 20,
+          background: "#191919",
+          border: "1px solid #333",
+          borderRadius: 10,
+          minHeight: 300,
+        }}
+      >
+        {(() => {
+          const selectedRole =
+            (activeServer.roles || []).find(
+              (role) => role.id === selectedRoleId
+            ) || (activeServer.roles || [])[0];
+
+          if (!selectedRole) {
+            return (
+              <div style={{ color: "#888", textAlign: "center", padding: 35 }}>
+                Utwórz rolę, aby móc edytować jej uprawnienia.
+              </div>
+            );
+          }
+
+          return (
+            <>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                  marginBottom: 22,
+                }}
+              >
+                <div>
+                  <p style={{ color: "#888", fontSize: 12, marginBottom: 6 }}>
+                    EDYCJA ROLI
+                  </p>
+                  <h3 style={{ color: selectedRole.color }}>
+                    {selectedRole.name}
+                  </h3>
+                </div>
+
+                <button
+                  onClick={() => deleteServerRole(selectedRole.id)}
+                  style={{
+                    padding: "8px 12px",
+                    background: "#392020",
+                    color: "#ff7777",
+                    border: "1px solid #633333",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                  }}
+                >
+                  Usuń rolę
+                </button>
+              </div>
+
+              <div
+                style={{
+                  borderTop: "1px solid #333",
+                  paddingTop: 18,
+                }}
+              >
+                <h4 style={{ marginBottom: 17, color: "#ddd" }}>
+                  Uprawnienia
+                </h4>
+
+                {[
+                  { key: "sendMessages", label: "Wysyłanie wiadomości" },
+                  { key: "manageMessages", label: "Zarządzanie wiadomościami" },
+                  { key: "manageChannels", label: "Zarządzanie kanałami" },
+                  { key: "manageRoles", label: "Zarządzanie rolami" },
+                  { key: "kickMembers", label: "Wyrzucanie członków" },
+                  { key: "muteMembers", label: "Wyciszanie członków" },
+                  { key: "banMembers", label: "Banowanie członków" },
+                  { key: "manageInvites", label: "Zarządzanie zaproszeniami" },
+                ].map((permission) => {
+                  const enabled = Boolean(
+                    selectedRole.permissions?.[permission.key]
+                  );
+
+                  return (
+                    <div
+                      key={permission.key}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 12,
+                        padding: "13px 0",
+                        borderBottom: "1px solid #2d2d2d",
+                      }}
+                    >
+                      <span style={{ color: "#ccc", fontSize: 13 }}>
+                        {permission.label}
+                      </span>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        onClick={() =>
+                          updateServerRolePermission(
+                            selectedRole.id,
+                            permission.key,
+                            !enabled
+                          )
+                        }
+                        style={{
+                          width: 42,
+                          height: 23,
+                          padding: 3,
+                          flexShrink: 0,
+                          border: "none",
+                          borderRadius: 20,
+                          background: enabled ? "#ffad46" : "#484848",
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: enabled ? "flex-end" : "flex-start",
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 17,
+                            height: 17,
+                            borderRadius: "50%",
+                            background: "#fff",
+                          }}
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          );
+        })()}
+      </div>
+    </div>
+
+
+
+
+
+<div style={{ marginTop: 35 }}>
+  <h3 style={{ marginBottom: 15 }}>
+    Przypisywanie ról członkom
+  </h3>
+
+  <p style={{ color: "#999", marginBottom: 18 }}>
+    Wybierz użytkownika, któremu chcesz przypisać lub odebrać role.
+  </p>
+
+  <button
+    type="button"
+    onClick={() => setShowMemberRolePicker(!showMemberRolePicker)}
+    style={{
+      padding: "11px 16px",
+      background: "#252525",
+      border: "1px solid #444",
+      borderRadius: 7,
+      color: "#fff",
+      cursor: "pointer",
+      marginBottom: 15,
+    }}
+  >
+{selectedMemberForRoles
+  ? `Wybrany użytkownik: ${
+      serverMembers.find((member) => member.id === selectedMemberForRoles)?.name || selectedMemberForRoles
+    } ▾`
+  : "＋ Przypisz rolę"}
+  </button>
+
+
+
+
+  {showMemberRolePicker && (
+    <div
+    
+      style={{
+        maxHeight: 220,
+        overflowY: "auto",
+        background: "#191919",
+        border: "1px solid #333",
+        borderRadius: 8,
+        marginBottom: 20,
+      }}
+    >
+      <input
+  type="text"
+  placeholder="Szukaj użytkownika..."
+  value={memberRoleSearch}
+  onChange={(e) => setMemberRoleSearch(e.target.value)}
+  style={{
+    width: "100%",
+    boxSizing: "border-box",
+    padding: 11,
+    marginBottom: 10,
+    background: "#191919",
+    border: "1px solid #444",
+    borderRadius: 7,
+    color: "#fff",
+    outline: "none",
+  }}
+/>
+      {serverMembers
+  .filter((member) =>
+    (member.id === currentUserId ? username : member.name)
+      .toLowerCase()
+      .includes(memberRoleSearch.toLowerCase())
+  )
+  .map((member) => (
+        <button
+          key={member.id}
+          type="button"
+          onClick={() => {
+            setSelectedMemberForRoles(member.id);
+            setShowMemberRolePicker(false);
+            setMemberRoleSearch("");
+          }}
+          style={{
+            display: "block",
+            width: "100%",
+            padding: "12px 15px",
+            textAlign: "left",
+            background:
+              selectedMemberForRoles === member.id
+                ? "#303030"
+                : "transparent",
+            border: "none",
+            borderBottom: "1px solid #2b2b2b",
+            color: "#fff",
+            cursor: "pointer",
+          }}
+        >
+          {member.id === currentUserId ? username : member.name}
+        </button>
+      ))}
+    </div>
+  )}
+
+  {selectedMemberForRoles && (
+    <div
+      style={{
+        padding: 16,
+        background: "#191919",
+        border: "1px solid #333",
+        borderRadius: 8,
+      }}
+    >
+<div style={{ fontWeight: 600, marginBottom: 15 }}>
+  Role użytkownika:{" "}
+  {serverMembers.find(
+    (member) => member.id === selectedMemberForRoles
+  )?.id === currentUserId
+    ? username
+    : serverMembers.find(
+        (member) => member.id === selectedMemberForRoles
+      )?.name}
+</div>
+
+      {(activeServer.roles || []).length === 0 ? (
+        <span style={{ color: "#888", fontSize: 13 }}>
+          Najpierw utwórz jakąś rolę.
+        </span>
+      ) : (
+        (activeServer.roles || []).map((role) => {
+          const hasRole = (
+            activeServer.memberRoles?.[selectedMemberForRoles] || []
+          ).includes(role.id);
+
+          return (
+            <button
+              key={role.id}
+              type="button"
+              onClick={() =>
+                toggleMemberRole(selectedMemberForRoles, role.id)
+              }
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "8px 12px",
+                margin: "0 8px 8px 0",
+                background: hasRole ? "#303030" : "#202020",
+                border: `1px solid ${hasRole ? role.color : "#444"}`,
+                borderRadius: 7,
+                color: role.color,
+                cursor: "pointer",
+              }}
+            >
+              <span>{hasRole ? "✓" : "+"}</span>
+              {role.name}
+            </button>
+          );
+        })
+      )}
+    </div>
+  )}
+</div>
+  </>
+)}
+        
+
+
+{activeServerSettingsTab === "invites" && (
+  <>
+    <h2>Zaproszenia</h2>
+
+    <p style={{ marginTop: 10, color: "#999" }}>
+      Zarządzaj linkami zaproszeniowymi do tego serwera.
+    </p>
+
+    {(activeServer?.invites || []).length === 0 ? (
+      <div
+        style={{
+          padding: 25,
+          border: "1px dashed #444",
+          borderRadius: 10,
+          textAlign: "center",
+          marginTop: 25,
+          color: "#888",
+        }}
+      >
+        Brak aktywnych zaproszeń.
+      </div>
+    ) : (
+      <div
+        style={{
+          marginTop: 20,
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+        }}
+      >
+        {activeServer.invites.map((invite) => (
+          <div
+            key={invite.code}
+            style={{
+              padding: 15,
+              background: "#202127",
+              border: "1px solid #34363f",
+              borderRadius: 9,
+            }}
+          >
+            <div style={{ fontWeight: 600, color: "#eee" }}>
+              {invite.code}
+            </div>
+
+            <div style={{ fontSize: 12, color: "#999", marginTop: 7 }}>
+              Użycia: {invite.uses || 0}
+            </div>
+
+            <div style={{ fontSize: 12, color: "#777", marginTop: 4 }}>
+              Utworzono: {new Date(invite.createdAt).toLocaleString("pl-PL")}
+            </div>
+
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(
+                    `${window.location.origin}/invite/${invite.code}`
+                  );
+                  showToast("Skopiowano link zaproszenia!", "success");
+                }}
+                style={{
+                  padding: "7px 12px",
+                  background: "rgba(255, 173, 70, 0.10)",
+                  border: "1px solid rgba(255, 173, 70, 0.25)",
+                  borderRadius: 6,
+                  color: "#ffad46",
+                  cursor: "pointer",
+                }}
+              >
+                <Copy size={14} /> Kopiuj link
+              </button>
+
+             
+<button
+  type="button"
+  onClick={() => {
+    if (!hasServerPermission("manageInvites")) {
+      showToast("Nie masz uprawnień do zarządzania zaproszeniami!", "error");
+      return;
+    }
+
+    setServers((previous) =>
+      previous.map((server) =>
+        server.id === activeServerId
+          ? {
+              ...server,
+              invites: (server.invites || []).filter(
+                (item) => item.code !== invite.code
+              ),
+            }
+          : server
+      )
+    );
+  }}
+  style={{
+    padding: "7px 12px",
+    background: "rgba(255, 69, 69, 0.10)",
+    border: "1px solid rgba(255, 69, 69, 0.25)",
+    borderRadius: 6,
+    color: "#ff6565",
+    cursor: "pointer",
+  }}
+>
+  Unieważnij
+</button>
+
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+  </>
+)}
+      </div>
+    </div>
+  </div>
+)}
+
+{/* POTWIERDZENIE USUNIĘCIA SERWERA */}
+{deleteServerConfirm && activeServer && (
+  <div className="modal-overlay" onClick={() => setDeleteServerConfirm(false)}>
+    <div className="edit-profile-modal create-channel-modal" onClick={(event) => event.stopPropagation()}>
+      <div className="delete-confirm-icon"><Trash2 size={24} /></div>
+      <h2>Usuń serwer</h2>
+      <p>
+        Czy na pewno chcesz usunąć serwer <strong>{activeServer.name}</strong>?
+        Wszystkie jego kanały i wiadomości zostaną usunięte. Tej operacji nie można cofnąć.
+      </p>
+      <div className="modal-actions">
+        <button onClick={() => setDeleteServerConfirm(false)}>Anuluj</button>
+        <button className="delete-confirm-button" onClick={confirmDeleteServer}>Usuń serwer</button>
+      </div>
+    </div>
+  </div>
+)}
+
+  {/* TWORZENIE KANAŁU */}
+  {createChannelOpen && activeServer && hasServerPermission("manageChannels") && (
+    <div className="modal-overlay" onClick={() => setCreateChannelOpen(false)}>
+      <div className="edit-profile-modal create-channel-modal" onClick={(event) => event.stopPropagation()}>
+        <h2>Utwórz kanał</h2>
+        <p>Wybierz nazwę nowego kanału tekstowego.</p>
+        <input type="text" placeholder="np. propozycje" value={newChannelName} onChange={(event) => setNewChannelName(event.target.value)} autoFocus />
+        <div className="modal-actions">
+          <button onClick={() => setCreateChannelOpen(false)}>Anuluj</button>
+         
+<button
+  className="save-profile-button"
+  onClick={async () => {
+    if (!hasServerPermission("manageChannels")) {
+      showToast("Nie masz uprawnień do zarządzania kanałami!", "error");
+      return;
+    }
+
+    const name = newChannelName.trim().toLowerCase();
+
+    if (!name) return;
+
+    if (channels.includes(name)) {
+      showToast("Taki kanał już istnieje!", "error");
+      return;
+    }
+
+    const { error } = await supabase
+      .from("server_channels")
+      .insert({
+        server_id: activeServer.id,
+        name: name,
+      });
+
+    if (error) {
+      console.error("Błąd tworzenia kanału:", error);
+      showToast("Nie udało się utworzyć kanału: " + error.message, "error");
+      return;
+    }
+
+    setChannels((previous) => [...previous, name]);
+    setChannelMessages((previous) => ({ ...previous, [name]: [] }));
+
+    if (newChannelCategoryId) {
+      setCategories((previous) =>
+        previous.map((category) =>
+          category.id === newChannelCategoryId
+            ? {
+                ...category,
+                channels: [...(category.channels || []), name],
+              }
+            : category
+        )
+      );
+    }
+
+    setActiveChannel(name);
+    setNewChannelName("");
+    setCreateChannelOpen(false);
+    showToast("Kanał został utworzony!");
+  }}
+>
+  Utwórz kanał
+</button>
+
+        </div>
+      </div>
+    </div>
+  )}
+
+
+{/* ZMIANA NAZWY KATEGORII */}
+{renameCategoryOpen && (
+  <div
+    className="modal-overlay"
+    onClick={() => setRenameCategoryOpen(false)}
+  >
+    <div
+      className="edit-profile-modal create-channel-modal"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <h2>Zmień nazwę kategorii</h2>
+      <p>Wpisz nową nazwę kategorii.</p>
+
+      <input
+        type="text"
+        placeholder="np. INFORMACJE"
+        value={editingCategoryName}
+        onChange={(event) => setEditingCategoryName(event.target.value)}
+        autoFocus
+      />
+
+      <div className="modal-actions">
+        <button onClick={() => setRenameCategoryOpen(false)}>
+          Anuluj
+        </button>
+
+        <button
+          className="save-profile-button"
+          onClick={saveCategoryName}
+        >
+          Zapisz
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+
+{/* USUWANIE KATEGORII */}
+{deleteCategoryOpen && (
+  <div
+    className="modal-overlay"
+    onClick={() => setDeleteCategoryOpen(false)}
+  >
+    <div
+      className="edit-profile-modal create-channel-modal"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <h2>Usuń kategorię</h2>
+
+      <p>
+        Czy na pewno chcesz usunąć kategorię
+        <strong> „{editingCategoryName}”</strong>?
+        Kanały pozostaną na serwerze.
+      </p>
+
+      <div className="modal-actions">
+        <button onClick={() => setDeleteCategoryOpen(false)}>
+          Anuluj
+        </button>
+
+        <button
+          className="delete-category-confirm-button"
+          onClick={confirmDeleteCategory}
+        >
+          Usuń kategorię
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+
+{/* TWORZENIE KATEGORII */}
+{createCategoryOpen && activeServer && (
+  <div className="modal-overlay" onClick={() => setCreateCategoryOpen(false)}>
+    <div
+      className="edit-profile-modal create-channel-modal"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <h2>Utwórz kategorię</h2>
+      <p>Wybierz nazwę nowej kategorii.</p>
+
+      <input
+        type="text"
+        placeholder="np. INFORMACJE"
+        value={newCategoryName}
+        onChange={(event) => setNewCategoryName(event.target.value)}
+        autoFocus
+      />
+
+      <div className="modal-actions">
+        <button onClick={() => setCreateCategoryOpen(false)}>
+          Anuluj
+        </button>
+
+        <button
+          className="save-profile-button"
+          onClick={() => {
+            if (!hasServerPermission("manageChannels")) {
+  showToast("Nie masz uprawnień do zarządzania kategoriami!", "error");
+  return;
+}
+
+            const name = newCategoryName.trim();
+            if (!name) return;
+
+            if (
+              (activeServer?.categories || []).some(
+                (category) =>
+                  category.name.toLowerCase() === name.toLowerCase()
+              )
+            ) {
+              showToast("Kategoria o takiej nazwie już istnieje!", "error");
+              return;
+            }
+
+            setCategories((previous) => [
+              ...previous,
+              {
+                id: createId(),
+                name,
+                channels: [],
+              },
+            ]);
+
+            setNewCategoryName("");
+            setCreateCategoryOpen(false);
+          }}
+        >
+          Utwórz kategorię
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+
+{/* ZMIANA NAZWY KANAŁU */}
+{renameChannel !== null && (
+  <div className="modal-overlay" onClick={() => setRenameChannel(null)}>
+    <div className="edit-profile-modal create-channel-modal" onClick={(event) => event.stopPropagation()}>
+      <h2>Zmień nazwę kanału</h2>
+      <p>Wpisz nową nazwę kanału tekstowego.</p>
+      <input type="text" placeholder="np. propozycje" value={newChannelName} onChange={(event) => setNewChannelName(event.target.value)} autoFocus />
+      <div className="modal-actions">
+        <button onClick={() => setRenameChannel(null)}>Anuluj</button>
+        <button className="save-profile-button" onClick={confirmRenameChannel}>Zapisz</button>
+      </div>
+    </div>
+  </div>
+)}
+
+{/* USUWANIE KANAŁU */}
+{deleteChannelConfirm !== null && (
+  <div className="modal-overlay" onClick={() => setDeleteChannelConfirm(null)}>
+    <div className="edit-profile-modal create-channel-modal" onClick={(event) => event.stopPropagation()}>
+      <h2>Usuń kanał</h2>
+      <p>Czy na pewno chcesz usunąć kanał #{deleteChannelConfirm}? Tej operacji nie można cofnąć.</p>
+      <div className="modal-actions">
+        <button onClick={() => setDeleteChannelConfirm(null)}>Anuluj</button>
+        <button className="delete-confirm-button" onClick={confirmDeleteChannel}>Usuń kanał</button>
+      </div>
+    </div>
+  </div>
+)}
+
+{/* DOLNY PASEK SERWERÓW */}
+<footer className="server-bar">
+  <button
+    className={`server-icon ${activeNavigation === "dm" ? "selected" : ""}`}
+    title="Wiadomości prywatne"
+    onClick={() => setActiveNavigation("dm")}
+    style={{ background: activeNavigation === "dm" ? "#ffad46" : "#444444", color: "#ffffff" }}
+  >
+    <MessageCircle size={22} />
+    {notificationCount > 0 && <span className="server-notification-dot" />}
+  </button>
+
+  <div className="server-divider" />
+
+  {servers.map((server) => (
+    <button
+      key={server.id}
+      className={`server-icon ${activeNavigation !== "dm" && activeServerId === server.id ? "selected" : ""}`}
+      title={server.name}
+      onClick={() => switchServer(server)}
+      style={{
+        background: activeNavigation !== "dm" && activeServerId === server.id ? "#ffad46" : "#444444",
+        color: "#ffffff",
+      }}
+    >
+      <img
+        src={server.icon || "/precord-logo.png"}
+        alt={server.name}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          borderRadius: "inherit",
+        }}
+      />  
+    </button>
+  ))}
+
+
+
+
+
+
+  <button
+    className="server-icon add-server"
+    title="Utwórz serwer"
+    onClick={() => {
+      setNewServerName("");
+      setNewServerDescription("");
+      setNewServerIcon("/precord-logo.png");
+      setCreateServerOpen(true);
+    }}
+  >
+    <Plus size={23} />
+  </button>
+</footer>
+
+{kickConfirmMember && (
+  <div
+    className="modal-overlay"
+    onClick={() => setKickConfirmMember(null)}
+  >
+    <div
+      className="edit-profile-modal"
+      onClick={(event) => event.stopPropagation()}
+      style={{ maxWidth: 420, width: "90%" }}
+    >
+      <h2>Wyrzuć użytkownika</h2>
+
+      <p>
+        Czy na pewno chcesz wyrzucić użytkownika{" "}
+        <strong>{kickConfirmMember.name}</strong> z serwera?
+      </p>
+
+      <div className="modal-actions" style={{ marginTop: 24 }}>
+        <button
+          type="button"
+          onClick={() => setKickConfirmMember(null)}
+        >
+          Anuluj
+        </button>
+
+        <button
+          type="button"
+          className="delete-confirm-button"
+          onClick={() => {
+            const memberId = kickConfirmMember.id;
+
+            setKickedMembers((previous) => ({
+              ...previous,
+              [activeServerId]: [
+                ...(previous[activeServerId] || []),
+                memberId,
+              ],
+            }));
+
+            setKickConfirmMember(null);
+            setSelectedMember(null);
+            setShowMemberRoles(false);
+            setPermissionMessage("");
+
+            showToast("Użytkownik został wyrzucony z serwera.", "success");
+          }}
+        >
+          Wyrzuć
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+{muteConfirmMember && (
+  <div
+    className="modal-overlay"
+    onClick={() => setMuteConfirmMember(null)}
+  >
+    <div
+      className="edit-profile-modal"
+      onClick={(event) => event.stopPropagation()}
+      style={{ maxWidth: 420, width: "90%" }}
+    >
+      <h2>Wycisz użytkownika</h2>
+
+      <p>
+        Na jak długo wyciszyć użytkownika{" "}
+        <strong>{muteConfirmMember.name}</strong>?
+      </p>
+
+      <select
+        value={muteDuration}
+        onChange={(event) => setMuteDuration(event.target.value)}
+        style={{
+          width: "100%",
+          padding: 12,
+          marginTop: 12,
+          background: "#191919",
+          color: "#fff",
+          border: "1px solid #444",
+          borderRadius: 7,
+        }}
+      >
+        <option value="300000">5 minut</option>
+        <option value="3600000">1 godzina</option>
+        <option value="86400000">24 godziny</option>
+        <option value="forever">Bezterminowo</option>
+      </select>
+
+      <div className="modal-actions" style={{ marginTop: 24 }}>
+        <button
+          type="button"
+          onClick={() => setMuteConfirmMember(null)}
+        >
+          Anuluj
+        </button>
+
+        <button
+          type="button"
+          className="delete-confirm-button"
+          onClick={() => {
+            const memberId = muteConfirmMember.id;
+            const until =
+              muteDuration === "forever"
+                ? null
+                : Date.now() + Number(muteDuration);
+
+            setMutedMembers((previous) => ({
+              ...previous,
+              [activeServerId]: [
+                ...(previous[activeServerId] || []),
+                { id: memberId, until },
+              ],
+            }));
+
+            setMuteConfirmMember(null);
+            setSelectedMember(null);
+            setShowMemberRoles(false);
+
+            showToast("Użytkownik został wyciszony.", "success");
+          }}
+        >
+          Wycisz
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+
+
+
+{banConfirmMember && (
+  <div
+    className="modal-overlay"
+    onClick={() => setBanConfirmMember(null)}
+  >
+    <div
+      className="edit-profile-modal"
+      onClick={(event) => event.stopPropagation()}
+      style={{ maxWidth: 420, width: "90%" }}
+    >
+      <h2>Zbanuj użytkownika</h2>
+
+      <p>
+        Na jak długo zbanować użytkownika{" "}
+        <strong>{banConfirmMember.name}</strong>?
+      </p>
+
+      <select
+        value={banDuration}
+        onChange={(event) => setBanDuration(event.target.value)}
+        style={{
+          width: "100%",
+          padding: 12,
+          marginTop: 12,
+          background: "#191919",
+          color: "#fff",
+          border: "1px solid #444",
+          borderRadius: 7,
+        }}
+      >
+        <option value="300000">5 minut</option>
+        <option value="3600000">1 godzina</option>
+        <option value="86400000">24 godziny</option>
+        <option value="forever">Bezterminowo</option>
+      </select>
+
+      <div className="modal-actions" style={{ marginTop: 24 }}>
+        <button
+          type="button"
+          onClick={() => setBanConfirmMember(null)}
+        >
+          Anuluj
+        </button>
+
+        <button
+          type="button"
+          className="delete-confirm-button"
+          onClick={() => {
+            const memberId = banConfirmMember.id;
+            const until =
+              banDuration === "forever"
+                ? null
+                : Date.now() + Number(banDuration);
+
+            setBannedMembers((previous) => ({
+              ...previous,
+              [activeServerId]: [
+                ...(previous[activeServerId] || []),
+                { id: memberId, until },
+              ],
+            }));
+
+            setBanConfirmMember(null);
+            setSelectedMember(null);
+            setShowMemberRoles(false);
+
+            showToast("Użytkownik został zbanowany.", "success");
+          }}
+        >
+          Zbanuj
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+
+
+
+
+
+{toast && (
+  <div className={`precord-toast ${toast.type}`}>
+    <span className="precord-toast-icon">
+      {toast.type === "success" ? "✓" : "!"}
+    </span>
+    <span>{toast.message}</span>
+  </div>
+)}
+
+</div>
+);
+}
