@@ -1038,11 +1038,40 @@ const serverMembers = [
       })));
     }
 
-    loadFriends();
+loadFriends();
 
-    return () => {
-      cancelled = true;
-    };
+const channel = supabase
+  .channel(`friend-statuses-${session.user.id}`)
+  .on(
+    "postgres_changes",
+    {
+      event: "UPDATE",
+      schema: "public",
+      table: "profiles",
+    },
+    (payload) => {
+      const updatedProfile = payload.new;
+
+      setFriends((previous) =>
+        previous.map((friend) =>
+          friend.userId === updatedProfile.id
+            ? {
+                ...friend,
+                status: updatedProfile.status || "offline",
+                avatar: updatedProfile.avatar_url || friend.avatar,
+                name: updatedProfile.display_name || updatedProfile.username || friend.name,
+              }
+            : friend
+        )
+      );
+    }
+  )
+  .subscribe();
+
+return () => {
+  cancelled = true;
+  supabase.removeChannel(channel);
+};
   }, [session?.user?.id]);
 
   useEffect(() => {
@@ -2133,6 +2162,7 @@ if (error) {
 
 if (isRegistering) {
   setUserStatus("online");
+localStorage.setItem("precord_status", "online");
   setAuthSuccess(
     `Wysłaliśmy link aktywacyjny na adres ${authEmail.trim()}. Kliknij go, aby potwierdzić konto.`
   );
@@ -3473,7 +3503,9 @@ setStatusMenuOpen(false);
                 </div>
               ) : (
                 filteredConversations.map((conversation) => {
-                  const lastMessage = conversation.messages?.[conversation.messages.length - 1];
+  const lastMessage = conversation.messages?.[conversation.messages.length - 1];
+  const friend = friends.find((item) => item.tag === conversation.tag);
+  const currentStatus = friend?.status || conversation.status || "offline";
 
                   return (
                     <div className={`dm-conversation-row ${activeDmId === conversation.id ? "active" : ""}`} key={conversation.id}>
@@ -3483,19 +3515,30 @@ setStatusMenuOpen(false);
                         onClick={() => openDMConversation(conversation.id)}
                         style={{ flex: 1, minWidth: 0 }}
                       >
-                        <div className="dm-avatar">
-                          {conversation.name.charAt(0).toUpperCase()}
-                          <span className={`status-dot ${conversation.status || "offline"}`} />
-                        </div>
-                        <div className="dm-conversation-info">
-                          <strong>{conversation.name}</strong>
-                          <span>
-                            {conversation.muted ? "Wyciszono rozmowę · " : ""}
-                            {lastMessage
-                              ? `${lastMessage.isOwn ? "Ty: " : ""}${lastMessage.text || lastMessage.attachment?.name || "Załącznik"}`
-                              : "Rozpocznij rozmowę"}
-                          </span>
-                        </div>
+<div className="dm-avatar">
+  {friend?.avatar ? (
+    <img
+      src={friend.avatar}
+      alt={conversation.name}
+      className="dm-avatar-image"
+    />
+  ) : (
+    conversation.name.charAt(0).toUpperCase()
+  )}
+  <span className={`status-dot ${currentStatus}`} />
+</div>
+                    <div className="dm-conversation-info">
+  <strong>{conversation.name}</strong>
+  <span className="dm-user-status">
+    {statusOptions.find((status) => status.id === currentStatus)?.name || "Offline"}
+  </span>
+  <span>
+    {conversation.muted ? "Wyciszono rozmowę · " : ""}
+    {lastMessage
+      ? `${lastMessage.isOwn ? "Ty: " : ""}${lastMessage.text || lastMessage.attachment?.name || "Załącznik"}`
+      : "Rozpocznij rozmowę"}
+  </span>
+</div>
                         {(conversation.unreadCount || (conversation.unread ? 1 : 0)) > 0 && (
   <span
   className="dm-unread-count"
@@ -3749,12 +3792,26 @@ setStatusMenuOpen(false);
                             <span>{msg.replyTo.text}</span>
                           </div>
                         )}
-                        {msg.attachment && (
-                          <div className="precord-message-attachment">
-                            <img src={msg.attachment.data} alt={msg.attachment.name} />
-                            <span>{msg.attachment.name}</span>
-                          </div>
-                        )}
+{msg.attachment && (
+  <div className="precord-message-attachment">
+    {msg.attachment.data && (
+      <img
+        src={msg.attachment.data}
+        alt={msg.attachment.name || "Obraz"}
+        style={{
+          maxWidth: "320px",
+          maxHeight: "260px",
+          width: "auto",
+          height: "auto",
+          objectFit: "contain",
+          borderRadius: "10px",
+          display: "block",
+        }}
+      />
+    )}
+    <span>{msg.attachment.name}</span>
+  </div>
+)}
                         {msg.text && (
                           <p>{renderMessageWithEmojis(msg.text, activeServerId)}</p>
                         )}
