@@ -4595,3 +4595,11 @@ textarea:focus-visible {
 .status-dot.offline {
   background: #777777;
 }
+
+
+.dm-friend-avatar::before,
+.dm-friend-avatar::after,
+.dm-friend-avatar .status-dot {
+  display: none !important;
+  content: none !important;
+}
