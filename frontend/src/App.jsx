@@ -1019,7 +1019,7 @@ const serverMembers = [
 
       const { data: profiles, error: profilesError } = await supabase
         .from("profiles")
-        .select("id, username, display_name, avatar_url, status")
+        .select("id, username, display_name, avatar_url, status, last_seen")
         .in("id", friendIds);
 
       if (profilesError) {
@@ -1034,7 +1034,11 @@ const serverMembers = [
         tag: `@${profile.username}`,
         name: profile.display_name || profile.username,
         avatar: profile.avatar_url || "",
-        status: profile.status || "offline",
+lastSeen: profile.last_seen || null,
+status: profile.last_seen &&
+  Date.now() - new Date(profile.last_seen).getTime() < 90000
+    ? profile.status || "online"
+    : "offline",
       })));
     }
 
@@ -1057,8 +1061,13 @@ const channel = supabase
           friend.userId === updatedProfile.id
             ? {
                 ...friend,
-                status: updatedProfile.status || "offline",
-                avatar: updatedProfile.avatar_url || friend.avatar,
+                lastSeen: updatedProfile.last_seen || friend.lastSeen,
+status:
+  updatedProfile.last_seen &&
+  Date.now() - new Date(updatedProfile.last_seen).getTime() < 90000
+    ? updatedProfile.status || "online"
+    : "offline",
+avatar: updatedProfile.avatar_url || friend.avatar,
                 name: updatedProfile.display_name || updatedProfile.username || friend.name,
               }
             : friend
@@ -1178,6 +1187,36 @@ return () => {
     supabase.removeChannel(channel);
   };
 }, [session?.user?.id, activeDmId, friends]);
+
+
+useEffect(() => {
+  if (!session?.user?.id || friends.length === 0) return;
+
+  const refreshFriendStatuses = () => {
+    const now = Date.now();
+
+    setFriends((previous) =>
+      previous.map((friend) => ({
+        ...friend,
+        status:
+          friend.lastSeen &&
+          now - new Date(friend.lastSeen).getTime() < 90000
+            ? friend.status === "invisible"
+              ? "invisible"
+              : friend.status === "away" || friend.status === "dnd"
+                ? friend.status
+                : "online"
+            : "offline",
+      }))
+    );
+  };
+
+  refreshFriendStatuses();
+
+  const interval = setInterval(refreshFriendStatuses, 15000);
+
+  return () => clearInterval(interval);
+}, [session?.user?.id, friends.length]);
 
 
   // WYSZUKIWANIE UŻYTKOWNIKÓW
@@ -1340,6 +1379,26 @@ const searchResults = Object.entries(channelMessages)
   avatar,
   userStatus,
 ]);
+useEffect(() => {
+  if (!session?.user?.id || !profileLoaded) return;
+
+  const updateLastSeen = async () => {
+    const { error } = await supabase
+      .from("profiles")
+      .update({ last_seen: new Date().toISOString() })
+      .eq("id", session.user.id);
+
+    if (error) {
+      console.error("Błąd aktualizacji aktywności:", error);
+    }
+  };
+
+  updateLastSeen();
+
+  const interval = setInterval(updateLastSeen, 30000);
+
+  return () => clearInterval(interval);
+}, [session?.user?.id, profileLoaded]);
   useEffect(() => localStorage.setItem("precord_servers", JSON.stringify(servers)), [servers]);
   useEffect(() => localStorage.setItem("precord_active_server", activeServerId), [activeServerId]);
   useEffect(() => localStorage.setItem("precord_active_channel", activeChannel), [activeChannel]);
