@@ -131,6 +131,73 @@ useEffect(() => {
 
 useEffect(() => {
   if (!session?.user?.id) {
+    setReceivedFriendRequests([]);
+    return;
+  }
+
+  let cancelled = false;
+
+  async function loadReceivedFriendRequests() {
+    const { data: requests, error } = await supabase
+      .from("friend_requests")
+      .select("id, sender_id, created_at")
+      .eq("receiver_id", session.user.id)
+      .eq("status", "pending");
+
+    if (error) {
+      console.error("Błąd pobierania zaproszeń:", error);
+      return;
+    }
+
+    if (!requests?.length) {
+      if (!cancelled) setReceivedFriendRequests([]);
+      return;
+    }
+
+    const senderIds = requests.map((request) => request.sender_id);
+
+    const { data: profiles, error: profilesError } = await supabase
+      .from("profiles")
+      .select("id, username, display_name, avatar_url, status")
+      .in("id", senderIds);
+
+    if (profilesError) {
+      console.error("Błąd pobierania profili nadawców:", profilesError);
+      return;
+    }
+
+    if (cancelled) return;
+
+    const profileMap = new Map(
+      (profiles || []).map((profile) => [profile.id, profile])
+    );
+
+    setReceivedFriendRequests(
+      requests.map((request) => {
+        const profile = profileMap.get(request.sender_id);
+
+        return {
+          id: request.id,
+          userId: request.sender_id,
+          tag: profile ? `@${profile.username}` : "@nieznany",
+          name: profile?.display_name || profile?.username || "Nieznany użytkownik",
+          avatar: profile?.avatar_url || "",
+          status: profile?.status || "offline",
+        };
+      })
+    );
+  }
+
+  loadReceivedFriendRequests();
+
+  return () => {
+    cancelled = true;
+  };
+}, [session?.user?.id]);
+
+
+useEffect(() => {
+  if (!session?.user?.id) {
     setOnlineUserIds([]);
     return;
   }
@@ -755,10 +822,10 @@ function setChannelMessages(updater) {
 const [username, setUsername] = useState(
   () => localStorage.getItem("precord_username") || "Olek"
 );
-const [userTag] = useState("@olek_4821");
 const [uniqueUsername, setUniqueUsername] = useState(
   () => localStorage.getItem("precord_unique_username") || "olek"
 );
+const userTag = `@${uniqueUsername}`;
 const [profileDescription, setProfileDescription] = useState(
   () => localStorage.getItem("precord_description") || "Tworzę PreCORD 🚀"
 );
@@ -916,6 +983,66 @@ const serverMembers = [
     () => loadStoredArray("precord_received_friend_requests")
   );
   const [friendsTab, setFriendsTab] = useState("friends");
+
+  useEffect(() => {
+    if (!session?.user?.id) {
+      setFriends([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadFriends() {
+      const userId = session.user.id;
+
+      const { data: friendships, error } = await supabase
+        .from("friendships")
+        .select("user1_id, user2_id")
+        .or(`user1_id.eq.${userId},user2_id.eq.${userId}`);
+
+      if (error) {
+        console.error("Błąd pobierania znajomych:", error);
+        return;
+      }
+
+      const friendIds = (friendships || []).map((item) =>
+        item.user1_id === userId ? item.user2_id : item.user1_id
+      );
+
+      if (!friendIds.length) {
+        if (!cancelled) setFriends([]);
+        return;
+      }
+
+      const { data: profiles, error: profilesError } = await supabase
+        .from("profiles")
+        .select("id, username, display_name, avatar_url, status")
+        .in("id", friendIds);
+
+      if (profilesError) {
+        console.error("Błąd pobierania profili znajomych:", profilesError);
+        return;
+      }
+
+      if (cancelled) return;
+
+      setFriends((profiles || []).map((profile) => ({
+        id: profile.id,
+        userId: profile.id,
+        tag: `@${profile.username}`,
+        name: profile.display_name || profile.username,
+        avatar: profile.avatar_url || "",
+        status: profile.status || "offline",
+      })));
+    }
+
+    loadFriends();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id]);
+
 
   // WYSZUKIWANIE UŻYTKOWNIKÓW
   const [newDMOpen, setNewDMOpen] = useState(false);
@@ -2239,74 +2366,104 @@ function copyText(text, label = "Skopiowano!") {
   }
 
   // WYSZUKIWANIE UŻYTKOWNIKÓW
-  function lookupUser() {
-    const tag = dmUserSearch.trim().toLowerCase();
+// WYSZUKIWANIE UŻYTKOWNIKÓW
+async function lookupUser() {
+  const tag = dmUserSearch.trim().toLowerCase();
+  const searchedUsername = tag.slice(1);
 
-    if (!/^@[a-z0-9_]{3,24}$/.test(tag)) {
-      setFriendRequestError("Wpisz poprawny identyfikator, np. @olek_4821.");
-      setUserLookupResult(null);
-      return;
-    }
-    if (tag === userTag.toLowerCase()) {
-      setFriendRequestError("To Twój własny identyfikator.");
-      setUserLookupResult(null);
-      return;
-    }
+  setFriendRequestError("");
+  setUserLookupResult(null);
 
-    const friend = friends.find((item) => item.tag?.toLowerCase() === tag);
-    const incoming = receivedFriendRequests.find((item) => item.tag?.toLowerCase() === tag);
-    const outgoing = friendRequests.find((item) => item.tag?.toLowerCase() === tag);
-    const conversation = dmConversations.find((item) => item.tag?.toLowerCase() === tag);
-
-    if (friend || incoming || outgoing || conversation) {
-      const found = friend || incoming || outgoing || conversation;
-      setUserLookupResult({
-        tag,
-        name: found.name || tag.slice(1),
-        state: friend ? "Znajomy" : incoming ? "Wysłał Ci zaproszenie" : outgoing ? "Wysłano zaproszenie" : "Masz już rozmowę",
-      });
-      setFriendRequestError("");
-      return;
-    }
-
-    setUserLookupResult({ tag, name: tag.slice(1), state: "Nie znaleziono lokalnego profilu" });
-    setFriendRequestError("W prototypie nie ma jeszcze globalnej bazy użytkowników. Wysyłanie zaproszeń do prawdziwych kont uruchomimy po podłączeniu backendu.");
+  if (!/^@[a-z0-9_]{3,24}$/.test(tag)) {
+    setFriendRequestError("Wpisz poprawny identyfikator, np. @xpreatos.");
+    return;
   }
 
-  function sendFriendRequest() {
-    const enteredTag = dmUserSearch.trim().toLowerCase();
-    setFriendRequestError("");
-    setFriendRequestMessage("");
-
-    if (!/^@[a-z0-9_]{3,24}$/.test(enteredTag)) {
-      setFriendRequestError("Nieprawidłowy format. Przykład: @olek_4821");
-      return;
-    }
-    if (enteredTag === userTag.toLowerCase()) {
-      setFriendRequestError("Nie możesz wysłać zaproszenia do samego siebie.");
-      return;
-    }
-    if (!settings.friendRequests) {
-      setFriendRequestError("Wysyłanie zaproszeń jest wyłączone w Twoich ustawieniach.");
-      return;
-    }
-    if (friends.some((item) => item.tag?.toLowerCase() === enteredTag)) {
-      setFriendRequestError("Ten użytkownik jest już Twoim znajomym.");
-      return;
-    }
-    if (friendRequests.some((item) => item.tag?.toLowerCase() === enteredTag)) {
-      setFriendRequestError("Zaproszenie do tego użytkownika już oczekuje.");
-      return;
-    }
-
-    setFriendRequests((previous) => [
-      ...previous,
-      { id: Date.now(), tag: enteredTag, status: "pending", createdAt: new Date().toISOString() },
-    ]);
-    setFriendRequestMessage(`Zapisano lokalne zaproszenie do ${enteredTag}.`);
-    setDmUserSearch("");
-    setUserLookupResult(null);
+  if (tag === userTag.toLowerCase()) {
+    setFriendRequestError("To Twój własny identyfikator.");
+    return;
   }
+
+  if (!session?.user?.id) {
+    setFriendRequestError("Musisz być zalogowany, aby wyszukiwać użytkowników.");
+    return;
+  }
+
+  const { data: profile, error } = await supabase
+    .from("profiles")
+    .select("id, username, display_name, avatar_url, status")
+    .eq("username", searchedUsername)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Błąd wyszukiwania użytkownika:", error);
+    setFriendRequestError("Nie udało się wyszukać użytkownika.");
+    return;
+  }
+
+  if (!profile) {
+    setFriendRequestError("Nie znaleziono użytkownika o takim identyfikatorze.");
+    return;
+  }
+
+  setUserLookupResult({
+    id: profile.id,
+    tag: `@${profile.username}`,
+    name: profile.display_name || profile.username,
+    avatar: profile.avatar_url || "",
+    status: profile.status || "offline",
+    state: "Znaleziono użytkownika",
+  });
+}
+
+  
+async function sendFriendRequest() {
+  setFriendRequestError("");
+  setFriendRequestMessage("");
+
+  if (!session?.user?.id) {
+    setFriendRequestError("Musisz być zalogowany.");
+    return;
+  }
+
+  if (!userLookupResult?.id) {
+    setFriendRequestError("Najpierw wyszukaj użytkownika.");
+    return;
+  }
+
+  if (!settings.friendRequests) {
+    setFriendRequestError("Wysyłanie zaproszeń jest wyłączone w Twoich ustawieniach.");
+    return;
+  }
+
+  if (friends.some((item) => item.tag?.toLowerCase() === userLookupResult.tag.toLowerCase())) {
+    setFriendRequestError("Ten użytkownik jest już Twoim znajomym.");
+    return;
+  }
+
+  const { error } = await supabase
+    .from("friend_requests")
+    .insert({
+      sender_id: session.user.id,
+      receiver_id: userLookupResult.id,
+    });
+
+  if (error) {
+    console.error("Błąd wysyłania zaproszenia:", error);
+
+    if (error.code === "23505") {
+      setFriendRequestError("Zaproszenie do tego użytkownika już istnieje.");
+    } else {
+      setFriendRequestError("Nie udało się wysłać zaproszenia.");
+    }
+    return;
+  }
+
+  setFriendRequestMessage(`Wysłano zaproszenie do ${userLookupResult.tag}.`);
+  setDmUserSearch("");
+  setUserLookupResult(null);
+}
+
 
   function cancelFriendRequest(requestId) {
     setFriendRequests((previous) => previous.filter((request) => request.id !== requestId));
@@ -2330,38 +2487,90 @@ function copyText(text, label = "Skopiowano!") {
     setFriendRequestMessage("Dodano testowe zaproszenie od @xpreatos!");
   }
 
-  function acceptFriendRequest(requestId) {
-    const request = receivedFriendRequests.find((item) => item.id === requestId);
-    if (!request) return;
-    const now = new Date().toISOString();
-    const friend = {
-      id: request.tag,
-      tag: request.tag,
-      name: request.name || request.tag.slice(1),
-      status: "online",
-      lastSeen: now,
-    };
+ 
 
-    setFriends((previous) =>
-      previous.some((item) => item.tag === friend.tag) ? previous : [...previous, friend]
-    );
-    setDmConversations((previous) => {
-      if (previous.some((item) => item.tag === friend.tag)) return previous;
-      return [...previous, {
-        id: friend.tag, tag: friend.tag, name: friend.name, status: "online",
-        lastSeen: now, messages: [], muted: false, unread: false, lastActivity: now,
-      }];
-    });
-    setReceivedFriendRequests((previous) => previous.filter((item) => item.id !== requestId));
-    setActiveDmId(friend.tag);
-    setDmMessage("");
-    setFriendRequestMessage(`Dodano ${friend.name} do znajomych.`);
-    setFriendRequestError("");
+async function acceptFriendRequest(requestId) {
+  const request = receivedFriendRequests.find(
+    (item) => item.id === requestId
+  );
+
+  if (!request || !session?.user?.id || !request.userId) return;
+
+  const [user1_id, user2_id] = [
+    session.user.id,
+    request.userId,
+  ].sort();
+
+  const { error: friendshipError } = await supabase
+    .from("friendships")
+    .insert({ user1_id, user2_id });
+
+  if (friendshipError && friendshipError.code !== "23505") {
+    console.error("Błąd zapisywania znajomości:", friendshipError);
+    setFriendRequestError("Nie udało się zapisać znajomości.");
+    return;
   }
 
-  function rejectFriendRequest(requestId) {
-    setReceivedFriendRequests((previous) => previous.filter((item) => item.id !== requestId));
+  const { error } = await supabase
+    .from("friend_requests")
+    .update({ status: "accepted" })
+    .eq("id", requestId)
+    .eq("receiver_id", session.user.id);
+
+  if (error) {
+    console.error("Błąd akceptowania zaproszenia:", error);
+    setFriendRequestError("Nie udało się zaakceptować zaproszenia.");
+    return;
   }
+
+  setReceivedFriendRequests((previous) =>
+    previous.filter((item) => item.id !== requestId)
+  );
+
+  setFriends((previous) =>
+    previous.some((item) => item.id === request.userId)
+      ? previous
+      : [...previous, {
+          id: request.userId,
+          userId: request.userId,
+          tag: request.tag,
+          name: request.name,
+          status: request.status || "offline",
+          lastSeen: new Date().toISOString(),
+        }]
+  );
+
+  setActiveDmId(request.tag);
+  setDmMessage("");
+  setFriendRequestMessage(`Dodano ${request.name} do znajomych.`);
+  setFriendRequestError("");
+}
+
+
+  
+async function rejectFriendRequest(requestId) {
+  if (!session?.user?.id) return;
+
+  const { error } = await supabase
+    .from("friend_requests")
+    .update({ status: "rejected" })
+    .eq("id", requestId)
+    .eq("receiver_id", session.user.id);
+
+  if (error) {
+    console.error("Błąd odrzucania zaproszenia:", error);
+    setFriendRequestError("Nie udało się odrzucić zaproszenia.");
+    return;
+  }
+
+  setReceivedFriendRequests((previous) =>
+    previous.filter((item) => item.id !== requestId)
+  );
+
+  setFriendRequestError("");
+  setFriendRequestMessage("Odrzucono zaproszenie.");
+}
+
 
   function openFriendDM(friend) {
     if (blockedUsers.includes(friend.tag)) {
