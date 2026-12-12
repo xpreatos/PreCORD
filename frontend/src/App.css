@@ -4578,7 +4578,7 @@ textarea:focus-visible {
   color: #b8c9bf;
   line-height: 1.5;
 }
-/* Odstęp przed stałym identyfikatorem */
-.profile-unique-username + .profile-unique-id {
-  margin-top: 12px;
+
+.unique-username-input {
+  margin-bottom: 12px !important;
 }

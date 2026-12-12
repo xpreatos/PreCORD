@@ -5125,7 +5125,20 @@ uploadAvatar(file).then((url) => {
 
 
             <label>NAZWA WYŚWIETLANA</label>
-            <input type="text" value={newUsername} onChange={(event) => setNewUsername(event.target.value)} placeholder="Wpisz nowy nick..." maxLength={24} />
+            
+<input
+  className="unique-username-input"
+  type="text"
+  value={uniqueUsername}
+  onChange={(event) =>
+    setUniqueUsername(
+      event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "")
+    )
+  }
+  placeholder="np. olek_123"
+  maxLength={20}
+/>
+
             <label>UNIKALNA NAZWA UŻYTKOWNIKA</label>
 <input
   type="text"
