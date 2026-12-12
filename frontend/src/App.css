@@ -4591,3 +4591,7 @@ textarea:focus-visible {
   object-fit: cover;
   display: block;
 }
+
+.status-dot.offline {
+  background: #777777;
+}

@@ -3590,7 +3590,9 @@ setStatusMenuOpen(false);
                     <div className="dm-conversation-info">
   <strong>{conversation.name}</strong>
   <span className="dm-user-status">
-    {statusOptions.find((status) => status.id === currentStatus)?.name || "Offline"}
+    {currentStatus === "offline"
+  ? "Niewidoczny"
+  : statusOptions.find((status) => status.id === currentStatus)?.name || "Niewidoczny"}
   </span>
   <span>
     {conversation.muted ? "Wyciszono rozmowę · " : ""}
