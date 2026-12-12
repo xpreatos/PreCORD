@@ -3665,7 +3665,6 @@ setStatusMenuOpen(false);
                         <button type="button" className="dm-friend-name" onClick={() => openProfile(friend)}>
                           <span className="dm-friend-avatar">
                             {friend.name.charAt(0).toUpperCase()} 
-                            <span className={`status-dot ${friend.status || "offline"}`} />
                           </span>
                           <span className="dm-friend-details">
                             <strong>{friend.name}</strong>
