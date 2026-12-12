@@ -297,7 +297,7 @@ useEffect(() => {
     cancelled = true;
     supabase.removeChannel(channel);
   };
-}, [session?.user?.id, activeDmId, friends, username]);
+}, [session?.user?.id, activeDmId, friends]);
 
 
 
