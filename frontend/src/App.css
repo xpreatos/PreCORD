@@ -4692,9 +4692,3 @@ textarea:focus-visible {
 }
 
 
-
-.dm-friend-avatar > span {
-  font-size: 15px !important;
-  line-height: 1;
-  font-weight: 700;
-}
