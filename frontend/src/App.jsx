@@ -2172,20 +2172,20 @@ async function createServer() {
     return;
   }
 
-  const { data, error } = await supabase
-    .from("servers")
-    .insert({
-      owner_id: session.user.id,
-      name,
-      description: newServerDescription.trim(),
-      icon: newServerIcon || "🌐",
-    })
-    .select()
-    .single();
+  if (!session?.user?.id) {
+    showToast("Zaloguj się, aby utworzyć serwer.", "error");
+    return;
+  }
+
+  const { data, error } = await supabase.rpc("create_server_with_owner", {
+    p_name: name,
+    p_description: newServerDescription.trim(),
+    p_icon: newServerIcon || "🌐",
+  });
 
   if (error) {
     console.error("Błąd tworzenia serwera:", error);
-    showToast("Nie udało się utworzyć serwera.", "error");
+    showToast(error.message || "Nie udało się utworzyć serwera.", "error");
     return;
   }
 
