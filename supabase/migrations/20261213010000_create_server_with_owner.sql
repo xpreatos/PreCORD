@@ -51,12 +51,6 @@ begin
   )
   returning * into v_server;
 
-  insert into public.server_members (server_id, user_id)
-  values (v_server.id, v_user_id);
-
-  insert into public.server_channels (server_id, name)
-  values (v_server.id, 'ogólny');
-
   return pg_catalog.to_jsonb(v_server);
 end;
 $function$;
