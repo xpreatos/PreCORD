@@ -4618,3 +4618,22 @@ textarea:focus-visible {
   border-radius: 50%;
   display: block;
 }
+
+.reset-avatar-button {
+  background: #292929;
+  color: #ffad46;
+  border: 1px solid #484848;
+  border-radius: 8px;
+  padding: 9px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.reset-avatar-button:hover {
+  background: #3a2d1e;
+  border-color: #ffad46;
+  color: #ffc477;
+}
+

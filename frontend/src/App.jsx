@@ -3770,20 +3770,29 @@ setStatusMenuOpen(false);
               <>
                 <div className="chat-header dm-chat-header">
                   <div className="chat-title">
-                    <div className="dm-header-avatar">
-                      {activeDM.name.charAt(0).toUpperCase()}
-                      <span className={`status-dot ${activeDM.status || "offline"}`} />
-                    </div>
-                    <div className="dm-header-info">
-                      <h2>{activeDM.name}</h2>
-                      <span>
-                        {statusLabels[activeDM.status || "offline"]}
-                        {activeDM.status !== "online" && activeDM.lastSeen
-                          ? ` · ${formatLastSeen(activeDM.lastSeen)}`
-                          : ""}
-                      </span>
-                    </div>
-                  </div>
+  <div className="dm-header-avatar">
+    {friends.find((item) => item.tag === activeDM.tag)?.avatar ? (
+      <img
+        src={friends.find((item) => item.tag === activeDM.tag).avatar}
+        alt={activeDM.name}
+        className="dm-header-avatar-image"
+      />
+    ) : (
+      activeDM.name.charAt(0).toUpperCase()
+    )}
+    <span className={`status-dot ${friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline"}`} />
+  </div>
+  <div className="dm-header-info">
+    <h2>{activeDM.name}</h2>
+    <span>
+      {statusLabels[friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline"]}
+      {(friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline") !== "online" &&
+        (friends.find((item) => item.tag === activeDM.tag)?.lastSeen || activeDM.lastSeen)
+        ? ` · ${formatLastSeen(friends.find((item) => item.tag === activeDM.tag)?.lastSeen || activeDM.lastSeen)}`
+        : ""}
+    </span>
+  </div>
+</div>
                   <div className="dm-header-actions">
                     <div className="dm-message-search">
                       <Search size={15} />
@@ -3797,7 +3806,7 @@ setStatusMenuOpen(false);
                         <button type="button" onClick={() => setDmMessageSearch("")} title="Wyczyść wyszukiwanie">
                           <X size={13} />
                         </button>
-                      )}
+                      )}  
                     </div>
                     <button type="button" title="Zobacz profil" onClick={() => openProfile(friends.find((item) => item.tag === activeDM.tag) || activeDM)} style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}>
                       <UserRound size={20} />
