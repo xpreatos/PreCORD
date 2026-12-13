@@ -211,9 +211,12 @@ Użytkownik nadal zgłasza, że czasem musi odświeżyć stronę. Logi z
 wdrożenia pokazały `STATUS DM REALTIME: SUBSCRIBED`, ale nie dowodzą
 odbioru zdarzenia INSERT. Lokalnie dodano log zdarzenia DM oraz zawężono
 zależności listenera serwerowego, żeby ograniczyć niepotrzebne zamykanie
-i ponowne subskrypcje. Te zmiany trzeba sprawdzić po wdrożeniu. Jeśli
-log zdarzenia nie pojawi się po wysłaniu wiadomości, sprawdź publikację
-Realtime i polityki RLS w Supabase.
+i ponowne subskrypcje. Dodano także odpytywanie awaryjne co 3 sekundy dla
+aktualnie widocznego kanału serwerowego albo DM; pobiera tylko nowe
+wiadomości od ostatniego `created_at`. Zmiany trzeba sprawdzić po
+wdrożeniu. Jeśli odpytywanie zwraca błąd albo log zdarzenia nie pojawi
+się po wysłaniu wiadomości, sprawdź publikację Realtime i polityki RLS
+w Supabase.
 
 ### C. Lista znajomych --- pasek i avatary
 

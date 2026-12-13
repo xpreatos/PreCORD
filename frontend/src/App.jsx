@@ -606,6 +606,11 @@ memberRoles: memberRolesByServer[item.id] || {},
   const [activeChannel, setActiveChannel] = useState(
     () => localStorage.getItem("precord_active_channel") || ""
   );
+  const [activeNavigation, setActiveNavigation] = useState(
+    () => localStorage.getItem("precord_active_navigation") || "precord"
+  );
+  const activeNavigationRef = useRef(activeNavigation);
+  activeNavigationRef.current = activeNavigation;
 
   const activeDatabaseChannel = databaseChannels.find(
     (channel) => channel.name === activeChannel
@@ -647,6 +652,18 @@ useEffect(() => {
 
   if (!databaseChannel) return;
 
+  let cancelled = false;
+  let newestKnownAt = null;
+
+  function rememberLatestMessage(message) {
+    if (
+      message?.created_at &&
+      (!newestKnownAt || new Date(message.created_at) > new Date(newestKnownAt))
+    ) {
+      newestKnownAt = message.created_at;
+    }
+  }
+
   async function loadMessages() {
     const { data, error } = await supabase
       .from("server_messages")
@@ -661,10 +678,82 @@ useEffect(() => {
       return;
     }
 
-    setDatabaseMessages(data || []);
+    if (cancelled) return;
+    (data || []).forEach(rememberLatestMessage);
+    setDatabaseMessages((previous) => {
+      const messagesById = new Map(
+        (data || []).map((message) => [message.id, message])
+      );
+
+      previous
+        .filter(
+          (message) =>
+            message.server_id === activeServerId &&
+            message.channel_id === databaseChannel.id
+        )
+        .forEach((message) => {
+          if (!messagesById.has(message.id)) {
+            messagesById.set(message.id, message);
+          }
+        });
+
+      return [...messagesById.values()].sort(
+        (a, b) => new Date(a.created_at) - new Date(b.created_at)
+      );
+    });
+  }
+
+  let serverPollInProgress = false;
+  async function loadNewMessages() {
+    if (
+      cancelled ||
+      activeNavigationRef.current === "dm" ||
+      serverPollInProgress
+    ) {
+      return;
+    }
+    serverPollInProgress = true;
+
+    try {
+      let query = supabase
+        .from("server_messages")
+        .select("*")
+        .eq("server_id", activeServerId)
+        .eq("channel_id", databaseChannel.id);
+
+      if (newestKnownAt) query = query.gt("created_at", newestKnownAt);
+
+      const { data, error } = await query
+        .order("created_at", { ascending: Boolean(newestKnownAt) })
+        .limit(newestKnownAt ? 100 : 50);
+
+      if (error) {
+        console.error("Błąd synchronizacji wiadomości kanału:", error);
+        return;
+      }
+      if (cancelled) return;
+
+      const messages = newestKnownAt ? data || [] : [...(data || [])].reverse();
+      messages.forEach(rememberLatestMessage);
+      if (!messages.length) return;
+
+      setDatabaseMessages((previous) => {
+        const newMessages = messages.filter(
+          (message) => !previous.some((item) => item.id === message.id)
+        );
+        return newMessages.length
+          ? [...previous, ...newMessages].sort(
+              (a, b) => new Date(a.created_at) - new Date(b.created_at)
+            )
+          : previous;
+      });
+    } finally {
+      serverPollInProgress = false;
+    }
   }
 
   loadMessages();
+  const pollingInterval = setInterval(loadNewMessages, 3000);
 
   console.log("NASŁUCHUJĘ KANAŁU:", {
     serverId: activeServerId,
@@ -682,6 +771,8 @@ useEffect(() => {
         table: "server_messages",
       },
       (payload) => {
+        if (cancelled) return;
+        rememberLatestMessage(payload.new);
         console.log("NOWA WIADOMOŚĆ REALTIME:", payload.new);
 
         setDatabaseMessages((previous) => {
@@ -698,6 +789,8 @@ useEffect(() => {
     });
 
   return () => {
+    cancelled = true;
+    clearInterval(pollingInterval);
     supabase.removeChannel(messagesChannel);
   };
 }, [
@@ -707,11 +800,6 @@ useEffect(() => {
   activeDatabaseChannel?.id,
 ]);
 
-
-
-const [activeNavigation, setActiveNavigation] = useState(
-  () => localStorage.getItem("precord_active_navigation") || "precord"
-);
 
 
 // PROFILE I USTAWIENIA
@@ -1179,6 +1267,17 @@ return () => {
   const friendId = friend.userId;
 
   let cancelled = false;
+  let newestKnownAt = null;
+
+  function rememberLatestAt(timestamp) {
+    if (
+      timestamp &&
+      (!newestKnownAt || new Date(timestamp) > new Date(newestKnownAt))
+    ) {
+      newestKnownAt = timestamp;
+    }
+  }
+
   setDmHistoryState({
     conversationId: activeDmId,
     hasMore: false,
@@ -1221,6 +1320,7 @@ return () => {
 
     if (cancelled) return;
 
+    (data || []).forEach((message) => rememberLatestAt(message.created_at));
     const messages = (data || []).map(mapDM).reverse();
     const newestLoadedAt = messages[messages.length - 1]?.createdAt;
 
@@ -1255,7 +1355,68 @@ return () => {
     });
   }
 
+  let dmPollInProgress = false;
+  async function loadNewMessages() {
+    if (
+      cancelled ||
+      activeNavigationRef.current !== "dm" ||
+      dmPollInProgress
+    ) {
+      return;
+    }
+    dmPollInProgress = true;
+
+    try {
+      let query = supabase
+        .from("direct_messages")
+        .select("*")
+        .or(
+          `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`
+        );
+
+      if (newestKnownAt) query = query.gt("created_at", newestKnownAt);
+
+      const { data, error } = await query
+        .order("created_at", { ascending: Boolean(newestKnownAt) })
+        .limit(newestKnownAt ? 100 : 50);
+
+      if (error) {
+        console.error("Błąd synchronizacji nowych DM:", error);
+        return;
+      }
+      if (cancelled) return;
+
+      const rows = newestKnownAt ? data || [] : [...(data || [])].reverse();
+      rows.forEach((message) => rememberLatestAt(message.created_at));
+      if (!rows.length) return;
+
+      const newMessages = rows.map(mapDM);
+      setDmConversations((previous) =>
+        previous.map((conversation) => {
+          if (conversation.id !== activeDmId) return conversation;
+
+          const existingIds = new Set(
+            (conversation.messages || []).map((message) => message.id)
+          );
+          const additions = newMessages.filter((message) => !existingIds.has(message.id));
+
+          return additions.length
+            ? {
+                ...conversation,
+                messages: [...(conversation.messages || []), ...additions].sort(
+                  (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+                ),
+              }
+            : conversation;
+        })
+      );
+    } finally {
+      dmPollInProgress = false;
+    }
+  }
+
   loadMessages();
+  const pollingInterval = setInterval(loadNewMessages, 3000);
 
   const channel = supabase
     .channel(`dm-${userId}-${friendId}`)
@@ -1267,7 +1428,9 @@ return () => {
         table: "direct_messages",
       },
       (payload) => {
+        if (cancelled) return;
         const message = payload.new;
+        rememberLatestAt(message.created_at);
 
         console.log("NOWA WIADOMOŚĆ DM REALTIME:", {
           id: message.id,
@@ -1307,6 +1470,7 @@ return () => {
 
   return () => {
     cancelled = true;
+    clearInterval(pollingInterval);
     supabase.removeChannel(channel);
   };
 }, [
