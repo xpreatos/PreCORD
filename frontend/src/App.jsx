@@ -420,6 +420,8 @@ useEffect(() => {
     return id;
   });
 
+  const actorUserId = session?.user?.id || currentUserId;
+
 
 
 
@@ -2279,7 +2281,7 @@ console.log("SERVER MEMBERS:", JSON.stringify(serverMembers, null, 2));
  
 
 async function toggleMemberRole(memberId, roleId) {
-  const userId = session?.user?.id;
+  const userId = actorUserId;
 
   if (!hasServerPermission("manageRoles")) {
     setPermissionMessage("Nie masz uprawnień do zarządzania rolami!");
@@ -2413,8 +2415,8 @@ function deleteServerRole(roleId) {
 
   if (selectedRoleIndex === -1) return;
 
-  if (activeServer.ownerId !== currentUserId) {
-    const myRoles = activeServer.memberRoles?.[currentUserId] || [];
+  if (activeServer.ownerId !== actorUserId) {
+    const myRoles = activeServer.memberRoles?.[actorUserId] || [];
 
     const myHighestRoleIndex = roles.findIndex((role) =>
       myRoles.includes(role.id)
@@ -2449,9 +2451,9 @@ function moveServerRole(roleId, direction) {
     return;
   }
 
-  if (activeServer?.ownerId !== currentUserId) {
+  if (activeServer?.ownerId !== actorUserId) {
     const roles = activeServer?.roles || [];
-    const myRoles = activeServer?.memberRoles?.[currentUserId] || [];
+    const myRoles = activeServer?.memberRoles?.[actorUserId] || [];
 
     const myHighestRoleIndex = roles.findIndex((role) =>
       myRoles.includes(role.id)
@@ -2516,8 +2518,8 @@ function updateServerRolePermission(roleId, permission, enabled) {
 
   if (selectedRoleIndex === -1) return;
 
-  if (activeServer.ownerId !== currentUserId) {
-    const myRoles = activeServer.memberRoles?.[currentUserId] || [];
+  if (activeServer.ownerId !== actorUserId) {
+    const myRoles = activeServer.memberRoles?.[actorUserId] || [];
 
     const myHighestRoleIndex = roles.findIndex((role) =>
       myRoles.includes(role.id)
@@ -2558,48 +2560,17 @@ function updateServerRolePermission(roleId, permission, enabled) {
 function canManageMember(targetMemberId) {
   if (!activeServer) return false;
 
-  if (activeServer.ownerId === currentUserId) return true;
+  if (activeServer.ownerId === actorUserId) return true;
 
   if (
-    targetMemberId === currentUserId ||
+    targetMemberId === actorUserId ||
     targetMemberId === activeServer.ownerId
   ) {
     return false;
   }
 
   const roles = activeServer.roles || [];
-  const myRoles = activeServer.memberRoles?.[currentUserId] || [];
-  const targetRoles = activeServer.memberRoles?.[targetMemberId] || [];
-
-  const myHighestRole = roles.findIndex((role) =>
-    myRoles.includes(role.id)
-  );
-
-  const targetHighestRole = roles.findIndex((role) =>
-    targetRoles.includes(role.id)
-  );
-
-  if (myHighestRole === -1) return false;
-  if (targetHighestRole === -1) return true;
-
-  return myHighestRole < targetHighestRole;
-}
-
-
-function canManageMember(targetMemberId) {
-  if (!activeServer) return false;
-
-  if (activeServer.ownerId === currentUserId) return true;
-
-  if (
-    targetMemberId === currentUserId ||
-    targetMemberId === activeServer.ownerId
-  ) {
-    return false;
-  }
-
-  const roles = activeServer.roles || [];
-  const myRoles = activeServer.memberRoles?.[currentUserId] || [];
+  const myRoles = activeServer.memberRoles?.[actorUserId] || [];
   const targetRoles = activeServer.memberRoles?.[targetMemberId] || [];
 
   const myHighestRole = roles.findIndex((role) =>
@@ -2624,10 +2595,10 @@ function hasServerPermission(permission) {
   if (!activeServer) return false;
 
   // Właściciel zawsze ma pełne uprawnienia
-  if (activeServer.ownerId === session?.user?.id) return true;
+  if (activeServer.ownerId === actorUserId) return true;
 
   const currentMember = serverMembers.find(
-    (member) => member.id === session?.user?.id
+    (member) => member.id === actorUserId
   );
 
   if (!currentMember) return false;
