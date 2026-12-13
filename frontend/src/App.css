@@ -3027,15 +3027,13 @@ textarea:focus-visible {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
+  width: 27px;
+  height: 27px;
   border-radius: 50%;
   background: #383838;
   color: #ffad46;
-  font-size: 18px;
+  font-size: 12px;
   font-weight: 700;
-  overflow: hidden;
 }
 
 .dm-pending-item button:hover,
