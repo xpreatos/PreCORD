@@ -188,7 +188,46 @@ useEffect(() => {
     );
   }
 
+async function loadBlockedUsers() {
+  const { data: blocks, error } = await supabase
+    .from("user_blocks")
+    .select("blocked_id")
+    .eq("blocker_id", session.user.id);
+
+  if (error) {
+    console.error("Błąd pobierania blokad:", error);
+    return;
+  }
+
+  const blockedIds = (blocks || []).map((item) => item.blocked_id);
+
+  if (blockedIds.length === 0) {
+    if (!cancelled) setBlockedUsers([]);
+    return;
+  }
+
+  const { data: profiles, error: profilesError } = await supabase
+    .from("profiles")
+    .select("id, username")
+    .in("id", blockedIds);
+
+  if (profilesError) {
+    console.error("Błąd pobierania zablokowanych profili:", profilesError);
+    return;
+  }
+
+  if (cancelled) return;
+
+  setBlockedUsers(
+    (profiles || []).map((profile) => `@${profile.username}`)
+  );
+}
+
+
+
+
   loadReceivedFriendRequests();
+loadBlockedUsers();
 
   return () => {
     cancelled = true;
@@ -2237,15 +2276,46 @@ setAuthPassword("");
 
 
 
-function toggleBlockedUser(userId) {
-  if (!userId || userId === currentUserId) return;
+async function toggleBlockedUser(userTag) {
+  if (!userTag || userTag === currentUserId) return;
 
-  const isBlocked = blockedUsers.includes(userId);
+  if (!session?.user?.id) {
+    showToast("Musisz być zalogowany.", "error");
+    return;
+  }
+
+  const friend = friends.find((item) => item.tag === userTag);
+
+  if (!friend?.userId) {
+    showToast("Nie znaleziono konta użytkownika.", "error");
+    return;
+  }
+
+  const isBlocked = blockedUsers.includes(userTag);
+
+  const { error } = isBlocked
+    ? await supabase
+        .from("user_blocks")
+        .delete()
+        .eq("blocker_id", session.user.id)
+        .eq("blocked_id", friend.userId)
+    : await supabase
+        .from("user_blocks")
+        .insert({
+          blocker_id: session.user.id,
+          blocked_id: friend.userId,
+        });
+
+  if (error) {
+    console.error("Błąd blokowania:", error);
+    showToast("Nie udało się zmienić blokady.", "error");
+    return;
+  }
 
   setBlockedUsers((prev) =>
     isBlocked
-      ? prev.filter((id) => id !== userId)
-      : [...prev, userId]
+      ? prev.filter((tag) => tag !== userTag)
+      : [...prev, userTag]
   );
 
   showToast(
@@ -2255,7 +2325,6 @@ function toggleBlockedUser(userId) {
     "success"
   );
 }
-
 
 
 
@@ -2513,11 +2582,17 @@ async function sendDMMessage() {
     .select()
     .single();
 
-  if (error) {
-    console.error("Błąd wysyłania DM:", error);
+if (error) {
+  console.error("Błąd wysyłania DM:", error);
+
+  if (error.message?.includes("Nie możesz wysłać wiadomości")) {
+    showToast("Ten użytkownik Cię zablokował.", "error");
+  } else {
     showToast("Nie udało się wysłać wiadomości.", "error");
-    return;
   }
+
+  return;
+}
 
   const newMessage = {
     id: data.id,
