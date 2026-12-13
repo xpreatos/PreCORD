@@ -2224,7 +2224,7 @@ if (isRegistering) {
   setUserStatus("online");
 localStorage.setItem("precord_status", "online");
   setAuthSuccess(
-    `Wysłaliśmy link aktywacyjny na adres ${authEmail.trim()}. Kliknij go, aby potwierdzić konto.`
+    `Wysłaliśmy link aktywacyjny na adres ${authEmail.trim()}. Kliknij go, aby potwierdzić konto. Jeśli nie znajdziesz go w głownej skrzynce sprawdz folder SPAM.`
   );
   setAuthPassword("");
   return;
