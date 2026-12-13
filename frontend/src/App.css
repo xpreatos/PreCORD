@@ -394,6 +394,15 @@ button {
 
 /* POLE WIADOMOŚCI */
 
+.typing-indicator {
+  flex-shrink: 0;
+  min-height: 18px;
+  margin: 0 25px 4px;
+  color: #888;
+  font-size: 11px;
+  line-height: 18px;
+}
+
 .message-input-area {
   position: relative;
   height: 60px;

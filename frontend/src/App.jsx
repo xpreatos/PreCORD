@@ -763,6 +763,21 @@ useEffect(() => {
 
   const messagesChannel = supabase
     .channel(`messages-${databaseChannel.id}`)
+    .on("broadcast", { event: "typing" }, (payload) => {
+      if (cancelled || payload.userId === session?.user?.id) return;
+
+      const typingName =
+        databaseMembers.find((member) => member.id === payload.userId)?.name ||
+        payload.username;
+      if (!typingName) return;
+
+      setServerTypingName(typingName);
+      clearTimeout(serverTypingTimeoutRef.current);
+      serverTypingTimeoutRef.current = setTimeout(() => {
+        setServerTypingName("");
+        serverTypingTimeoutRef.current = null;
+      }, 2200);
+    })
     .on(
       "postgres_changes",
       {
@@ -783,14 +798,27 @@ useEffect(() => {
           return [...previous, payload.new];
         });
       }
-    )
-    .subscribe((status) => {
-      console.log("STATUS REALTIME:", status);
-    });
+    );
+
+  serverTypingChannelRef.current = messagesChannel;
+  serverTypingReadyRef.current = false;
+  messagesChannel.subscribe((status) => {
+    console.log("STATUS REALTIME:", status);
+    if (serverTypingChannelRef.current === messagesChannel) {
+      serverTypingReadyRef.current = status === "SUBSCRIBED";
+    }
+  });
 
   return () => {
     cancelled = true;
     clearInterval(pollingInterval);
+    if (serverTypingChannelRef.current === messagesChannel) {
+      serverTypingChannelRef.current = null;
+    }
+    serverTypingReadyRef.current = false;
+    clearTimeout(serverTypingTimeoutRef.current);
+    serverTypingTimeoutRef.current = null;
+    setServerTypingName("");
     supabase.removeChannel(messagesChannel);
   };
 }, [
@@ -985,6 +1013,25 @@ function showToast(message, type = "success") {
   }, 3000);
 }
 
+function sendTypingBroadcast(channelRef, readyRef, lastSentAtRef) {
+  if (!session?.user?.id || !channelRef.current || !readyRef.current) return;
+
+  const now = Date.now();
+  if (now - lastSentAtRef.current < 900) return;
+  lastSentAtRef.current = now;
+
+  channelRef.current
+    .send({
+      type: "broadcast",
+      event: "typing",
+      payload: {
+        userId: session.user.id,
+        username,
+      },
+    })
+    .catch((error) => console.warn("Nie udało się wysłać statusu pisania:", error));
+}
+
 useEffect(() => {
   if (!session?.user?.id) return;
 
@@ -1135,6 +1182,7 @@ const serverMembers = [
     () => localStorage.getItem("precord_active_dm") || ""
   );
   const [dmMessage, setDmMessage] = useState("");
+  const [dmTypingName, setDmTypingName] = useState("");
   const [dmSearchQuery, setDmSearchQuery] = useState("");
   const [dmMessageSearch, setDmMessageSearch] = useState("");
   const [pendingAttachment, setPendingAttachment] = useState(null);
@@ -1419,7 +1467,17 @@ return () => {
   const pollingInterval = setInterval(loadNewMessages, 3000);
 
   const channel = supabase
-    .channel(`dm-${userId}-${friendId}`)
+    .channel(`dm-${[userId, friendId].sort().join("-")}`)
+    .on("broadcast", { event: "typing" }, (payload) => {
+      if (cancelled || payload.userId !== friendId) return;
+
+      setDmTypingName(friend.name || payload.username || "Użytkownik");
+      clearTimeout(dmTypingTimeoutRef.current);
+      dmTypingTimeoutRef.current = setTimeout(() => {
+        setDmTypingName("");
+        dmTypingTimeoutRef.current = null;
+      }, 2200);
+    })
     .on(
       "postgres_changes",
       {
@@ -1463,14 +1521,27 @@ return () => {
           })
         );
       }
-    )
-    .subscribe((status) => {
-      console.log("STATUS DM REALTIME:", status);
-    });
+    );
+
+  dmTypingChannelRef.current = channel;
+  dmTypingReadyRef.current = false;
+  channel.subscribe((status) => {
+    console.log("STATUS DM REALTIME:", status);
+    if (dmTypingChannelRef.current === channel) {
+      dmTypingReadyRef.current = status === "SUBSCRIBED";
+    }
+  });
 
   return () => {
     cancelled = true;
     clearInterval(pollingInterval);
+    if (dmTypingChannelRef.current === channel) {
+      dmTypingChannelRef.current = null;
+    }
+    dmTypingReadyRef.current = false;
+    clearTimeout(dmTypingTimeoutRef.current);
+    dmTypingTimeoutRef.current = null;
+    setDmTypingName("");
     supabase.removeChannel(channel);
   };
 }, [
@@ -1671,6 +1742,7 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
 
   // WIADOMOŚCI NA KANAŁACH
   const [message, setMessage] = useState("");
+  const [serverTypingName, setServerTypingName] = useState("");
   const [mentionQuery, setMentionQuery] = useState(null);
   const [editingMessageId, setEditingMessageId] = useState(null);
   const [editedMessageText, setEditedMessageText] = useState("");
@@ -1686,6 +1758,14 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
   const dmScrollPositionRef = useRef(null);
   const activeDmIdRef = useRef(activeDmId);
   activeDmIdRef.current = activeDmId;
+  const dmTypingChannelRef = useRef(null);
+  const dmTypingReadyRef = useRef(false);
+  const dmTypingLastSentAtRef = useRef(0);
+  const dmTypingTimeoutRef = useRef(null);
+  const serverTypingChannelRef = useRef(null);
+  const serverTypingReadyRef = useRef(false);
+  const serverTypingLastSentAtRef = useRef(0);
+  const serverTypingTimeoutRef = useRef(null);
 
   const activeDM = dmConversations.find((item) => item.id === activeDmId);
 
@@ -4541,6 +4621,9 @@ setStatusMenuOpen(false);
                   </div>
                 )}
 
+                {dmTypingName && (
+                  <div className="typing-indicator">{dmTypingName} pisze...</div>
+                )}
 
                 
                 <div className="message-input-area">
@@ -4548,7 +4631,17 @@ setStatusMenuOpen(false);
                   <button className="add-attachment" type="button" title="Dodaj obraz" onClick={() => attachmentInputRef.current?.click()}><Plus size={22} /></button>
                   <input
                     value={dmMessage}
-                    onChange={(event) => setDmMessage(event.target.value)}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setDmMessage(value);
+                      if (value.trim()) {
+                        sendTypingBroadcast(
+                          dmTypingChannelRef,
+                          dmTypingReadyRef,
+                          dmTypingLastSentAtRef
+                        );
+                      }
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") sendDMMessage();
                     }}
@@ -5219,6 +5312,10 @@ setStatusMenuOpen(false);
     </div>
   )}
 
+  {serverTypingName && (
+    <div className="typing-indicator">{serverTypingName} pisze...</div>
+  )}
+
   <div className="message-input-area">
     <input
       ref={attachmentInputRef}
@@ -5242,6 +5339,13 @@ setStatusMenuOpen(false);
       onChange={(event) => {
         const value = event.target.value;
         setMessage(value);
+        if (value.trim()) {
+          sendTypingBroadcast(
+            serverTypingChannelRef,
+            serverTypingReadyRef,
+            serverTypingLastSentAtRef
+          );
+        }
 
         const match = value.match(/(?:^|\s)@([a-zA-Z0-9_]*)$/);
         setMentionQuery(match ? match[1] : null);
