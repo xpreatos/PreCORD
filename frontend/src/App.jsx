@@ -7836,7 +7836,17 @@ localStorage.setItem("precord_avatar", newAvatar || "");
                     Nie masz jeszcze znajomych, których możesz zaprosić.
                   </div>
                 ) : (
-                  <div style={{ display: "grid", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                      maxHeight: 220,
+                      overflowY: "auto",
+                      overscrollBehavior: "contain",
+                      paddingRight: 4,
+                    }}
+                  >
                     {friends.map((friend) => {
                       const sendKey = `${invite.code}:${friend.userId}`;
                       const isSending = sendingServerInviteTo === sendKey;
@@ -7844,7 +7854,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
                       return (
                         <div
                           key={friend.userId}
-                          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
+                          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexShrink: 0 }}
                         >
                           <span style={{ color: "#ccc", fontSize: 13 }}>{friend.name}</span>
                           <button
