@@ -3834,13 +3834,14 @@ setStatusMenuOpen(false);
                 <div className="messages-area dm-messages-area">
                   {!dmMessageSearch && (
                     <div className="dm-start-message">
-                      <div className="dm-start-avatar">
-  {friends.find((item) => item.tag === activeDM.tag)?.avatar ? (
+                     <div className="dm-start-avatar">
+  {friends.find((item) => item.tag === activeDM.tag)?.avatar && (
     <img
       src={friends.find((item) => item.tag === activeDM.tag).avatar}
       alt={activeDM.name}
     />
-  ) : (
+  )}
+  {!friends.find((item) => item.tag === activeDM.tag)?.avatar && (
     activeDM.name.charAt(0).toUpperCase()
   )}
 </div>
