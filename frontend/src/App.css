@@ -4663,9 +4663,16 @@ textarea:focus-visible {
 
 
 .dm-friend-avatar img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   border-radius: 50%;
   display: block;
+}
+
+.dm-friend-avatar {
+  position: relative;
+  overflow: hidden;
 }
