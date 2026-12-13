@@ -606,6 +606,10 @@ memberRoles: memberRolesByServer[item.id] || {},
   const [activeChannel, setActiveChannel] = useState(
     () => localStorage.getItem("precord_active_channel") || ""
   );
+
+  const activeDatabaseChannel = databaseChannels.find(
+    (channel) => channel.name === activeChannel
+  );
   
 useEffect(() => {
   if (!session?.user?.id || !activeServerId) {
@@ -639,9 +643,7 @@ useEffect(() => {
     return;
   }
 
-  const databaseChannel = databaseChannels.find(
-    (channel) => channel.name === activeChannel
-  );
+  const databaseChannel = activeDatabaseChannel;
 
   if (!databaseChannel) return;
 
@@ -698,7 +700,12 @@ useEffect(() => {
   return () => {
     supabase.removeChannel(messagesChannel);
   };
-}, [session, activeServerId, activeChannel, databaseChannels]);
+}, [
+  session?.user?.id,
+  activeServerId,
+  activeChannel,
+  activeDatabaseChannel?.id,
+]);
 
 
 
@@ -2375,6 +2382,11 @@ function kickServerMember(memberId) {
 
 async function uploadAvatar(file) {
   if (!session?.user?.id) return null;
+
+  if (file.type.toLowerCase() === "image/gif" || /\.gif$/i.test(file.name)) {
+    showToast("GIF-y nie mogą być używane jako zdjęcie profilowe.", "error");
+    return null;
+  }
 
   if (!file.type.startsWith("image/")) {
     showToast("Wybierz plik graficzny!", "error");
@@ -5800,12 +5812,18 @@ const unassignedMembers = onlineMembers.filter((member) => {
     <span>Wybierz zdjęcie</span>
     <input
       type="file"
-      accept="image/*"
+      accept="image/jpeg,image/png,image/webp,image/avif,image/bmp"
       onChange={(event) => {
         const file = event.target.files?.[0];
         if (!file) return;
+        if (file.type.toLowerCase() === "image/gif" || /\.gif$/i.test(file.name)) {
+          showToast("GIF-y nie mogą być używane jako zdjęcie profilowe.", "error");
+          event.target.value = "";
+          return;
+        }
         if (!file.type.startsWith("image/")) {
           showToast("Wybierz plik graficzny!", "error");
+          event.target.value = "";
           return;
         }
 uploadAvatar(file).then((url) => {
