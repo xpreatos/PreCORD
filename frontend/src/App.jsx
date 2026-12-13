@@ -5517,7 +5517,7 @@ setStatusMenuOpen(false);
           </section>
 
           <aside className="members-panel">
-            <h3>UŻYTKOWNICY — {serverMembers.length}</h3>
+            <h3>WSZYSCY — {serverMembers.length}</h3>
             
   
 {(() => {
