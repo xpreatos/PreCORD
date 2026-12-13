@@ -2774,6 +2774,24 @@ textarea:focus-visible {
   flex-direction: column;
 }
 
+.dm-load-older-button {
+  align-self: center;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: #999;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dm-load-older-button:hover:not(:disabled) {
+  color: #ffad46;
+}
+
+.dm-load-older-button:disabled {
+  cursor: wait;
+}
+
 .dm-own-message .message-avatar {
   background: #303038;
 }

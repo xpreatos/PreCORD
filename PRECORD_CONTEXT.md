@@ -24,7 +24,9 @@
 
 ## 2. Najważniejsze zasady współpracy
 
-Użytkownik chce pracować **małymi krokami, po jednej zmianie naraz**.
+Użytkownik woli konkretne, etapowe zmiany, ale nie wymaga ograniczenia do
+jednej zmiany naraz. Można wykonać kilka powiązanych usprawnień w ramach
+jednego zadania, bez sztucznego zatrzymywania się po każdej zmianie.
 
 1.  Podawaj dokładne instrukcje: jaki plik otworzyć, jaki fragment
     znaleźć i dokładnie co wkleić/zamienić.
@@ -32,19 +34,16 @@ Użytkownik chce pracować **małymi krokami, po jednej zmianie naraz**.
     granice („zamień od... do...").
 3.  Nie dawaj ogólnych instrukcji typu „znajdź odpowiedni useEffect" bez
     wskazania konkretnego tekstu do wyszukania.
-4.  Po jednym kroku poczekaj na potwierdzenie użytkownika: „git", „g",
-    „gotowe", „działa" itp. Oznacza to, że krok został wykonany --- nie
-    proś bez potrzeby o ponowne sprawdzanie.
-5.  Nie przechodź do następnej zmiany, zanim użytkownik nie potwierdzi
-    poprzedniej.
-6.  Nie proponuj ponownie funkcji, które już są zrobione.
-7.  Użytkownik zwykle woli instrukcje do edytora VS Code niż polecenia
+4.  Pokazuj konkretne zmiany i ich efekt; proś o potwierdzenie lub test
+    tylko wtedy, gdy jest potrzebny do dalszej diagnozy.
+5.  Nie proponuj ponownie funkcji, które już są zrobione.
+6.  Użytkownik zwykle woli instrukcje do edytora VS Code niż polecenia
     terminala.
-8.  Przed ryzykownymi zmianami użytkownik robi kopię kodu w pliku
+7.  Przed ryzykownymi zmianami użytkownik robi kopię kodu w pliku
     tekstowym. Przypominaj o kopii, gdy zmiana jest duża lub ryzykowna.
-9.  Nie zmieniaj kilku niezależnych rzeczy naraz. Nie rób dużego
+8.  Nie rób dużego
     refaktoru bez uzgodnienia.
-10. Użytkownik chce pracować na działającej wersji WWW/deployu, ale
+9.  Użytkownik chce pracować na działającej wersji WWW/deployu, ale
     zmiany kodu wykonuje w lokalnym projekcie i publikuje przez swój
     dotychczasowy proces.
 
@@ -209,27 +208,14 @@ F5.
 
 **Ważne:** Realtime już istnieje dla `server_messages` i
 `direct_messages`. Nie dodawaj kolejnych, duplikujących się listenerów.
-Najpierw zdiagnozuj istniejące kanały i stan subskrypcji. Ostatnia
-propozycja asystenta brzmiała, by w DM zmienić `.subscribe()` na:
+W `App.jsx` status subskrypcji DM jest logowany jako
+`STATUS DM REALTIME`; użytkownik potwierdził `SUBSCRIBED` i dostarczenie
+wiadomości do drugiego klienta bez ręcznego odświeżania.
 
-``` jsx
-.subscribe((status) => {
-  console.log("STATUS DM REALTIME:", status);
-});
-```
-
-Użytkownik nie potwierdził jeszcze tej zmiany. Sprawdź aktualny kod
-zanim zasugerujesz ją ponownie.
-
-Następne sensowne kroki: - sprawdzić, czy tabela `direct_messages` i
-`server_messages` są włączone w publikacji Supabase Realtime (nie
-zakładać, że są); - sprawdzić status subskrypcji i błędy w konsoli; -
-sprawdzić polityki RLS i to, czy użytkownik może odbierać zdarzenia
-dotyczące wiadomości, które powinien widzieć; - sprawdzić, czy
-komponenty pobierają aktualizacje po zmianie aktywnej rozmowy/kanału i
-czy nie nadpisują stanu; - dopiero potem zoptymalizować pobieranie
-avatarów (cache, stabilne URL, rozmiary obrazów, ewentualnie storage
-transform), nie zmieniając od razu architektury.
+Następny kierunek: przyspieszyć pobieranie historii DM przez stronicowanie
+wiadomości, a potem ocenić szybkość avatarów. Zmiany w tych obszarach są
+w toku; sprawdź rzeczywisty kod i potwierdzenie użytkownika przed
+uznaniem ich za przetestowane.
 
 ### C. Lista znajomych --- pasek i avatary
 
@@ -290,6 +276,16 @@ przed zakładaniem, że jest obecny. - W CSS znaleziono:
   gap: 14px;
 }
 ```
+
+### D. Bieżące optymalizacje
+
+-   Upload nowego avatara w `App.jsx` zmniejsza obraz do maks. 256 px i
+    zapisuje go jako WebP. Dotyczy zdjęć wgranych ponownie po tej zmianie;
+    istniejące pliki w Storage nie zostały przetworzone.
+-   Historia DM pobiera ostatnie 50 wiadomości, a przycisk „Załaduj
+    starsze wiadomości” dociąga wcześniejsze partie. Pozycja przewijania
+    jest zachowywana. Wyszukiwanie w otwartej rozmowie pobiera dopasowania
+    z całej historii. Zmiany wymagają sprawdzenia w przeglądarce.
 
 ## 6. Blokowanie użytkowników --- częściowa integracja Supabase
 

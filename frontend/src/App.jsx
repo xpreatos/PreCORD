@@ -64,7 +64,9 @@ function loadDMConversations() {
     )
     .map((conversation) => ({
       ...conversation,
-      messages: Array.isArray(conversation.messages) ? conversation.messages : [],
+      messages: Array.isArray(conversation.messages)
+        ? conversation.messages.slice(-50)
+        : [],
       muted: Boolean(conversation.muted),
       unread: Boolean(conversation.unread),
       status: conversation.status || "offline",
@@ -1017,6 +1019,17 @@ const serverMembers = [
   const [dmSearchQuery, setDmSearchQuery] = useState("");
   const [dmMessageSearch, setDmMessageSearch] = useState("");
   const [pendingAttachment, setPendingAttachment] = useState(null);
+  const [dmHistoryState, setDmHistoryState] = useState({
+    conversationId: "",
+    hasMore: false,
+    loadingOlder: false,
+  });
+  const [dmSearchHistory, setDmSearchHistory] = useState({
+    conversationId: "",
+    query: "",
+    results: null,
+    loading: false,
+  });
 
   // ZNAJOMI I ZAPROSZENIA
   const [friends, setFriends] = useState(() => loadStoredArray("precord_friends"));
@@ -1027,6 +1040,7 @@ const serverMembers = [
     () => loadStoredArray("precord_received_friend_requests")
   );
   const [friendsTab, setFriendsTab] = useState("friends");
+  const activeDMFriend = friends.find((item) => item.tag === activeDmId);
 
   useEffect(() => {
     if (!session?.user?.id) {
@@ -1127,13 +1141,18 @@ return () => {
   useEffect(() => {
   if (!session?.user?.id || !activeDmId) return;
 
-  const friend = friends.find((item) => item.tag === activeDmId);
+  const friend = activeDMFriend;
   if (!friend?.userId) return;
 
   const userId = session.user.id;
   const friendId = friend.userId;
 
   let cancelled = false;
+  setDmHistoryState({
+    conversationId: activeDmId,
+    hasMore: false,
+    loadingOlder: false,
+  });
 
   function mapDM(message) {
   const isOwn = message.sender_id === userId;
@@ -1161,7 +1180,8 @@ return () => {
       .or(
         `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`
       )
-      .order("created_at", { ascending: true });
+      .order("created_at", { ascending: false })
+      .limit(50);
 
     if (error) {
       console.error("Błąd pobierania DM:", error);
@@ -1170,15 +1190,38 @@ return () => {
 
     if (cancelled) return;
 
-    const messages = (data || []).map(mapDM);
+    const messages = (data || []).map(mapDM).reverse();
+    const newestLoadedAt = messages[messages.length - 1]?.createdAt;
 
     setDmConversations((previous) =>
       previous.map((conversation) =>
-        conversation.id === activeDmId
-          ? { ...conversation, messages }
-          : conversation
+        conversation.id !== activeDmId
+          ? conversation
+          : {
+              ...conversation,
+              messages: [
+                ...messages,
+                ...(conversation.messages || []).filter(
+                  (message) =>
+                  !newestLoadedAt ||
+                  (message.createdAt &&
+                    new Date(message.createdAt) > new Date(newestLoadedAt))
+                ),
+              ].filter(
+                (message, index, allMessages) =>
+                  allMessages.findIndex((item) => item.id === message.id) === index
+              ).sort(
+                (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+              ),
+            }
       )
     );
+
+    setDmHistoryState({
+      conversationId: activeDmId,
+      hasMore: (data || []).length === 50,
+      loadingOlder: false,
+    });
   }
 
   loadMessages();
@@ -1229,7 +1272,103 @@ return () => {
     cancelled = true;
     supabase.removeChannel(channel);
   };
-}, [session?.user?.id, activeDmId, friends]);
+}, [
+  session?.user?.id,
+  activeDmId,
+  activeDMFriend?.userId,
+  activeDMFriend?.name,
+  activeDMFriend?.avatar,
+  username,
+  avatar,
+]);
+
+useEffect(() => {
+  const query = dmMessageSearch.trim();
+
+  if (!query || !session?.user?.id || !activeDmId || !activeDMFriend?.userId) {
+    setDmSearchHistory({
+      conversationId: "",
+      query: "",
+      results: null,
+      loading: false,
+    });
+    return;
+  }
+
+  let cancelled = false;
+  const searchPattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+
+  setDmSearchHistory({
+    conversationId: activeDmId,
+    query,
+    results: null,
+    loading: true,
+  });
+
+  const timeoutId = setTimeout(async () => {
+    const userId = session.user.id;
+    const friendId = activeDMFriend.userId;
+    const { data, error } = await supabase
+      .from("direct_messages")
+      .select("*")
+      .or(
+        `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`
+      )
+      .ilike("text", searchPattern)
+      .order("created_at", { ascending: true });
+
+    if (cancelled) return;
+
+    if (error) {
+      console.error("Błąd wyszukiwania historii DM:", error);
+      setDmSearchHistory({
+        conversationId: activeDmId,
+        query,
+        results: null,
+        loading: false,
+      });
+      return;
+    }
+
+    setDmSearchHistory({
+      conversationId: activeDmId,
+      query,
+      loading: false,
+      results: (data || []).map((message) => {
+        const isOwn = message.sender_id === userId;
+
+        return {
+          id: message.id,
+          name: isOwn ? username : activeDMFriend.name,
+          isOwn,
+          avatar: isOwn ? avatar : activeDMFriend.avatar,
+          time: new Date(message.created_at).toLocaleTimeString("pl-PL", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          createdAt: message.created_at,
+          text: message.text,
+          attachment: message.attachment,
+          replyTo: message.reply_to,
+        };
+      }),
+    });
+  }, 300);
+
+  return () => {
+    cancelled = true;
+    clearTimeout(timeoutId);
+  };
+}, [
+  dmMessageSearch,
+  session?.user?.id,
+  activeDmId,
+  activeDMFriend?.userId,
+  activeDMFriend?.name,
+  activeDMFriend?.avatar,
+  username,
+  avatar,
+]);
 
 
 useEffect(() => {
@@ -1342,6 +1481,10 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
   const notificationsRef = useRef(null);
   const chatNotificationsRef = useRef(null);
   const dmMessagesEndRef = useRef(null);
+  const dmMessagesAreaRef = useRef(null);
+  const dmScrollPositionRef = useRef(null);
+  const activeDmIdRef = useRef(activeDmId);
+  activeDmIdRef.current = activeDmId;
 
   const activeDM = dmConversations.find((item) => item.id === activeDmId);
 
@@ -1387,10 +1530,28 @@ const searchResults = Object.entries(channelMessages)
     return nameMatches || tagMatches || messageMatches;
   });
 
-  const filteredDMMessages = (activeDM?.messages || []).filter((msg) =>
-    (msg.text || "").toLowerCase().includes(dmMessageSearch.trim().toLowerCase())
-  );
+  const searchResultsMatchCurrentDM =
+    dmSearchHistory.conversationId === activeDM?.id &&
+    dmSearchHistory.query === dmMessageSearch.trim() &&
+    Array.isArray(dmSearchHistory.results);
+
+  const filteredDMMessages = searchResultsMatchCurrentDM
+    ? dmSearchHistory.results
+    : (activeDM?.messages || []).filter((msg) =>
+        (msg.text || "").toLowerCase().includes(dmMessageSearch.trim().toLowerCase())
+      );
 useEffect(() => {
+  const savedScrollPosition = dmScrollPositionRef.current;
+
+  if (savedScrollPosition && dmMessagesAreaRef.current) {
+    const messagesArea = dmMessagesAreaRef.current;
+    messagesArea.scrollTop =
+      savedScrollPosition.scrollTop +
+      (messagesArea.scrollHeight - savedScrollPosition.scrollHeight);
+    dmScrollPositionRef.current = null;
+    return;
+  }
+
   dmMessagesEndRef.current?.scrollIntoView({
     behavior: "smooth",
   });
@@ -2219,13 +2380,38 @@ async function uploadAvatar(file) {
     return null;
   }
 
-  const filePath = `${session.user.id}/${Date.now()}.${file.name.split(".").pop()}`;
+  let optimizedFile;
+
+  try {
+    const image = await createImageBitmap(file);
+    const scale = Math.min(1, 256 / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    image.close();
+
+    optimizedFile = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/webp", 0.82)
+    );
+  } catch (error) {
+    console.error("Błąd optymalizacji avatara:", error);
+    showToast("Nie udało się przygotować zdjęcia.", "error");
+    return null;
+  }
+
+  if (!optimizedFile) {
+    showToast("Nie udało się przygotować zdjęcia.", "error");
+    return null;
+  }
+
+  const filePath = `${session.user.id}/${Date.now()}.webp`;
 
   const { error } = await supabase.storage
     .from("avatars")
-    .upload(filePath, file, {
+    .upload(filePath, optimizedFile, {
       upsert: true,
-      contentType: file.type,
+      contentType: "image/webp",
     });
 
   if (error) {
@@ -2641,6 +2827,96 @@ if (error) {
   setDmReplyTo(null);
 }
 
+
+async function loadOlderDMMessages() {
+  if (
+    !activeDM ||
+    !activeDMFriend?.userId ||
+    dmHistoryState.conversationId !== activeDM.id ||
+    !dmHistoryState.hasMore ||
+    dmHistoryState.loadingOlder
+  ) {
+    return;
+  }
+
+  const oldestMessage = activeDM.messages?.[0];
+  if (!oldestMessage?.createdAt) return;
+
+  const userId = session?.user?.id;
+  const friendId = activeDMFriend.userId;
+  if (!userId) return;
+
+  setDmHistoryState((previous) => ({ ...previous, loadingOlder: true }));
+
+  const { data, error } = await supabase
+    .from("direct_messages")
+    .select("*")
+    .or(
+      `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`
+    )
+    .lt("created_at", oldestMessage.createdAt)
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  if (error) {
+    console.error("Błąd pobierania starszych DM:", error);
+    setDmHistoryState((previous) =>
+      previous.conversationId === activeDM.id
+        ? { ...previous, loadingOlder: false }
+        : previous
+    );
+    return;
+  }
+
+  const olderMessages = (data || []).map((message) => {
+    const isOwn = message.sender_id === userId;
+
+    return {
+      id: message.id,
+      name: isOwn ? username : activeDMFriend.name,
+      isOwn,
+      avatar: isOwn ? avatar : activeDMFriend.avatar,
+      time: new Date(message.created_at).toLocaleTimeString("pl-PL", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      createdAt: message.created_at,
+      text: message.text,
+      attachment: message.attachment,
+      replyTo: message.reply_to,
+    };
+  }).reverse();
+
+  const isStillActive = activeDmIdRef.current === activeDM.id;
+  const messagesArea = isStillActive ? dmMessagesAreaRef.current : null;
+  dmScrollPositionRef.current = messagesArea
+    ? { scrollHeight: messagesArea.scrollHeight, scrollTop: messagesArea.scrollTop }
+    : null;
+
+  setDmConversations((previous) =>
+    previous.map((conversation) => {
+      if (conversation.id !== activeDM.id) return conversation;
+
+      return {
+        ...conversation,
+        messages: [...olderMessages, ...(conversation.messages || [])].filter(
+          (message, index, allMessages) =>
+            allMessages.findIndex((item) => item.id === message.id) === index
+        ),
+      };
+    })
+  );
+
+  setDmHistoryState((previous) =>
+    previous.conversationId === activeDM.id
+      ? {
+          conversationId: activeDM.id,
+          hasMore: (data || []).length === 50,
+          loadingOlder: false,
+        }
+      : previous
+  );
+}
 
   function openDMConversation(conversationId) {
     setActiveDmId(conversationId);
@@ -3921,7 +4197,24 @@ setStatusMenuOpen(false);
                   </div>
                 </div>
 
-                <div className="messages-area dm-messages-area">
+                <div
+                  className="messages-area dm-messages-area"
+                  ref={dmMessagesAreaRef}
+                >
+                  {dmHistoryState.conversationId === activeDM.id &&
+                    (dmHistoryState.hasMore || dmHistoryState.loadingOlder) && (
+                      <button
+                        type="button"
+                        className="dm-load-older-button"
+                        onClick={loadOlderDMMessages}
+                        disabled={dmHistoryState.loadingOlder}
+                      >
+                        {dmHistoryState.loadingOlder
+                          ? "Ładowanie starszych wiadomości…"
+                          : "Załaduj starsze wiadomości"}
+                      </button>
+                    )}
+
                   {!dmMessageSearch && (
                     <div className="dm-start-message">
                      <div className="dm-start-avatar">
@@ -3943,7 +4236,11 @@ setStatusMenuOpen(false);
 
                   {dmMessageSearch && (
                     <div className="dm-search-results-label">
-                      Wyniki wyszukiwania: {filteredDMMessages.length}
+                      {dmSearchHistory.conversationId === activeDM.id &&
+                      dmSearchHistory.query === dmMessageSearch.trim() &&
+                      dmSearchHistory.loading
+                        ? "Wyszukiwanie w historii…"
+                        : `Wyniki wyszukiwania: ${filteredDMMessages.length}`}
                     </div>
                   )}
 
