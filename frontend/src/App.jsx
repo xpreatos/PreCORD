@@ -4136,8 +4136,8 @@ if (!session) {
             }}
           >
             {isRegistering
-              ? "Mam już konto? Zaloguj się"
-              : "Nie mam jeszcze konta? Zarejestruj się"}
+              ? "Masz już konto? Zaloguj się"
+              : "Nie masz jeszcze konta? Zarejestruj się"}
           </button>
         </div>
       </div>
