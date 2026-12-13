@@ -965,8 +965,32 @@ useEffect(() => {
         schema: "public",
         table: "profiles",
       },
-      () => {
-        loadDatabaseMembers();
+      (payload) => {
+        if (payload.eventType === "DELETE") {
+          setDatabaseMembers((previous) =>
+            previous.filter((member) => member.id !== payload.old.id)
+          );
+          return;
+        }
+
+        const profile = payload.new;
+        console.log("ZMIANA PROFILU REALTIME:", profile.id);
+        const updatedMember = {
+          id: profile.id,
+          name: profile.display_name || "Nowy użytkownik",
+          uniqueUsername: profile.username || "",
+          avatar: profile.avatar_url || "",
+          status: profile.status || "offline",
+        };
+
+        setDatabaseMembers((previous) => {
+          const exists = previous.some((member) => member.id === profile.id);
+          return exists
+            ? previous.map((member) =>
+                member.id === profile.id ? updatedMember : member
+              )
+            : [...previous, updatedMember];
+        });
       }
     )
     .subscribe((status) => {
@@ -976,7 +1000,7 @@ useEffect(() => {
   return () => {
     supabase.removeChannel(channel);
   };
-}, [session]);
+}, [session?.user?.id]);
 
 
 
@@ -4279,9 +4303,9 @@ setStatusMenuOpen(false);
                   {filteredDMMessages.map((msg) => (
                     <div className={`message ${msg.isOwn ? "dm-own-message" : ""}`} key={msg.id} onContextMenu={(event) => openMessageContextMenu(event, msg, "dm")}>
 <div className="message-avatar">
-  {msg.avatar ? (
+  {(msg.isOwn ? avatar : activeDMFriend?.avatar || msg.avatar) ? (
     <img
-      src={msg.avatar}
+      src={msg.isOwn ? avatar : activeDMFriend?.avatar || msg.avatar}
       alt="Avatar"
       style={{
         width: "100%",

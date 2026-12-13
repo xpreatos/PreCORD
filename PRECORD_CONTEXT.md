@@ -199,8 +199,7 @@ W kodzie DM znaleziono również istniejący Realtime listener na tabeli
 `loadMessages()` przez `.select("*")`, filtrując parę nadawca/odbiorca i
 sortując po `created_at`; - tworzy kanał
 `.channel(\`dm-${userId}-${friendId}\`)`; - nasłuchuje`postgres_changes`z`event:
-"INSERT"`na`public.direct_messages`; - sprawdza, czy nowa wiadomość należy do aktualnej rozmowy; - mapuje przez`mapDM`; - dopisuje wiadomość do`dmConversations`, unikając duplikatów po`id`; - czyści kanał w cleanup przez`supabase.removeChannel(channel)`; - zależności efektu:`\[session?.user?.id,
-activeDmId, friends\]\`.
+"INSERT"`na`public.direct_messages`; - sprawdza, czy nowa wiadomość należy do aktualnej rozmowy; - mapuje przez`mapDM`; - dopisuje wiadomość do`dmConversations`, unikając duplikatów po`id`; - czyści kanał w cleanup przez`supabase.removeChannel(channel)`; - zależności efektu ograniczono do ID użytkownika, aktywnej rozmowy oraz danych znajomego i profilu potrzebnych do mapowania wiadomości.
 
 Użytkownik chce poprawić: 1. szybkość pojawiania się nowych wiadomości
 na czacie, 2. szybkość ładowania avatarów, 3. aktualizacje bez ręcznego
@@ -208,14 +207,13 @@ F5.
 
 **Ważne:** Realtime już istnieje dla `server_messages` i
 `direct_messages`. Nie dodawaj kolejnych, duplikujących się listenerów.
-W `App.jsx` status subskrypcji DM jest logowany jako
-`STATUS DM REALTIME`; użytkownik potwierdził `SUBSCRIBED` i dostarczenie
-wiadomości do drugiego klienta bez ręcznego odświeżania.
-
-Następny kierunek: przyspieszyć pobieranie historii DM przez stronicowanie
-wiadomości, a potem ocenić szybkość avatarów. Zmiany w tych obszarach są
-w toku; sprawdź rzeczywisty kod i potwierdzenie użytkownika przed
-uznaniem ich za przetestowane.
+Użytkownik nadal zgłasza, że czasem musi odświeżyć stronę. Logi z
+wdrożenia pokazały `STATUS DM REALTIME: SUBSCRIBED`, ale nie dowodzą
+odbioru zdarzenia INSERT. Lokalnie dodano log zdarzenia DM oraz zawężono
+zależności listenera serwerowego, żeby ograniczyć niepotrzebne zamykanie
+i ponowne subskrypcje. Te zmiany trzeba sprawdzić po wdrożeniu. Jeśli
+log zdarzenia nie pojawi się po wysłaniu wiadomości, sprawdź publikację
+Realtime i polityki RLS w Supabase.
 
 ### C. Lista znajomych --- pasek i avatary
 
@@ -279,13 +277,14 @@ przed zakładaniem, że jest obecny. - W CSS znaleziono:
 
 ### D. Bieżące optymalizacje
 
--   Upload nowego avatara w `App.jsx` zmniejsza obraz do maks. 256 px i
-    zapisuje go jako WebP. Dotyczy zdjęć wgranych ponownie po tej zmianie;
-    istniejące pliki w Storage nie zostały przetworzone.
+-   Upload nowego avatara w `App.jsx` kadruje obraz centralnie do kwadratu
+    256 × 256 i zapisuje jako WebP. CSS wymusza kwadratowe kontenery i
+    `object-fit: cover`; użytkownik potwierdził, że proporcje avatarów są
+    poprawione. GIF-y są blokowane w selektorze i funkcji uploadu.
 -   Historia DM pobiera ostatnie 50 wiadomości, a przycisk „Załaduj
     starsze wiadomości” dociąga wcześniejsze partie. Pozycja przewijania
     jest zachowywana. Wyszukiwanie w otwartej rozmowie pobiera dopasowania
-    z całej historii. Zmiany wymagają sprawdzenia w przeglądarce.
+    z całej historii. Stronicowanie wymaga sprawdzenia w przeglądarce.
 
 ## 6. Blokowanie użytkowników --- częściowa integracja Supabase
 
@@ -374,12 +373,12 @@ zależności.
 
 ## 9. Kierunek dalszego rozwoju
 
-Priorytety zgłaszane przez użytkownika: 1. Poprawić synchronizację
-wiadomości i aktualizacje na żywo, bez F5. 2. Przyspieszyć ładowanie
-avatarów. 3. Dokończyć i przetestować blokowanie użytkowników. 4.
-Kontynuować dopracowywanie interfejsu i naprawę błędów. 5. Dopiero po
-dopracowaniu wersji WWW rozważyć desktop (np. Electron), a później
-Android/iOS.
+Aktualne TODO: 1. Wdrożyć i sprawdzić poprawki Realtime; jeśli INSERT
+nie dociera, zweryfikować publikację i RLS w Supabase. 2. Przetestować
+stronicowanie i wyszukiwanie historii DM. 3. Dokończyć testy blokowania
+użytkowników, w tym potwierdzić istnienie triggera w Supabase. Później
+kontynuować dopracowywanie WWW; desktop i mobile pozostają planami na
+przyszłość.
 
 ## 10. Jak odpowiadać użytkownikowi
 
