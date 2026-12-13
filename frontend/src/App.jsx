@@ -3664,8 +3664,12 @@ setStatusMenuOpen(false);
                       <div className="dm-pending-item dm-friend-item" key={friend.tag}>
                         <button type="button" className="dm-friend-name" onClick={() => openProfile(friend)}>
                           <span className="dm-friend-avatar">
-                            {friend.name.charAt(0).toUpperCase()} 
-                          </span>
+  {friend.avatar ? (
+    <img src={friend.avatar} alt={friend.name} />
+  ) : (
+    friend.name.charAt(0).toUpperCase()
+  )}
+</span>
                           <span className="dm-friend-details">
                             <strong>{friend.name}</strong>
 
@@ -3830,7 +3834,16 @@ setStatusMenuOpen(false);
                 <div className="messages-area dm-messages-area">
                   {!dmMessageSearch && (
                     <div className="dm-start-message">
-                      <div className="dm-start-avatar">{activeDM.name.charAt(0).toUpperCase()}</div>
+                      <div className="dm-start-avatar">
+  {friends.find((item) => item.tag === activeDM.tag)?.avatar ? (
+    <img
+      src={friends.find((item) => item.tag === activeDM.tag).avatar}
+      alt={activeDM.name}
+    />
+  ) : (
+    activeDM.name.charAt(0).toUpperCase()
+  )}
+</div>
                       <h2>{activeDM.name}</h2>
                       <p>To początek Twojej prywatnej rozmowy z {activeDM.name}.</p>
                       {activeDM.tag && <span>{activeDM.tag}</span>}
