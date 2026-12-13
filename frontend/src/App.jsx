@@ -2606,7 +2606,7 @@ function moveServerRole(roleId, direction) {
 }
 
 
-function updateServerRolePermission(roleId, permission, enabled) {
+async function updateServerRolePermission(roleId, permission, enabled) {
   if (!hasServerPermission("manageRoles")) {
     showToast("Nie masz uprawnień do zarządzania rolami!", "error");
     return;
@@ -2636,6 +2636,26 @@ function updateServerRolePermission(roleId, permission, enabled) {
     }
   }
 
+  const selectedRole = roles[selectedRoleIndex];
+  const updatedPermissions = {
+    ...(selectedRole.permissions || {}),
+    [permission]: enabled,
+  };
+
+  const { error } = await supabase
+    .from("server_roles")
+    .update({ permissions: updatedPermissions })
+    .eq("server_id", activeServer.id)
+    .eq("id", roleId)
+    .select("id")
+    .single();
+
+  if (error) {
+    console.error("Błąd zapisywania uprawnień roli:", error);
+    showToast("Nie udało się zapisać uprawnień roli.", "error");
+    return;
+  }
+
   setServers((previous) =>
     previous.map((server) =>
       server.id === activeServerId
@@ -2645,10 +2665,7 @@ function updateServerRolePermission(roleId, permission, enabled) {
               role.id === roleId
                 ? {
                     ...role,
-                    permissions: {
-                      ...(role.permissions || {}),
-                      [permission]: enabled,
-                    },
+                    permissions: updatedPermissions,
                   }
                 : role
             ),
@@ -3042,6 +3059,10 @@ async function createServerInvite() {
 
   function openServerSettings() {
     if (!activeServer) return;
+    if (!hasServerPermission("viewServerSettings")) {
+      showToast("Nie masz uprawnień do wglądu w ustawienia serwera.", "error");
+      return;
+    }
     setEditingServerName(activeServer.name || "");
     setEditingServerDescription(activeServer.description || "");
     setEditingServerIcon(activeServer.icon || "/precord-logo.png");
@@ -5123,14 +5144,14 @@ setStatusMenuOpen(false);
 </button>
 
 
-  <button
+  {hasServerPermission("viewServerSettings") && <button
     type="button"
     title="Ustawienia serwera"
     onClick={openServerSettings}
     style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}
   >
     <Settings size={17} />
-  </button>
+  </button>}
 </div>
             </div>
           </aside>
@@ -6539,7 +6560,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
 )}
 
 {/* USTAWIENIA SERWERA */}
-{serverSettingsOpen && activeServer && (
+{serverSettingsOpen && activeServer && hasServerPermission("viewServerSettings") && (
   <div className="modal-overlay" onClick={() => setServerSettingsOpen(false)}>
     <div
       className="edit-profile-modal"
@@ -7159,6 +7180,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
                   { key: "muteMembers", label: "Wyciszanie członków" },
                   { key: "banMembers", label: "Banowanie członków" },
                   { key: "manageInvites", label: "Zarządzanie zaproszeniami" },
+                  { key: "viewServerSettings", label: "Wgląd w ustawienia serwera" },
                 ].map((permission) => {
                   const enabled = Boolean(
                     selectedRole.permissions?.[permission.key]
