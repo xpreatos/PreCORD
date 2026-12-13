@@ -960,7 +960,9 @@ useEffect(() => {
         loadDatabaseMembers();
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+  console.log("STATUS DM REALTIME:", status);
+});
 
   return () => {
     supabase.removeChannel(channel);
