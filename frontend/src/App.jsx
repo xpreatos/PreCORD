@@ -1238,6 +1238,12 @@ return () => {
       (payload) => {
         const message = payload.new;
 
+        console.log("NOWA WIADOMOŚĆ DM REALTIME:", {
+          id: message.id,
+          sender_id: message.sender_id,
+          receiver_id: message.receiver_id,
+        });
+
         const belongsToConversation =
           (message.sender_id === userId && message.receiver_id === friendId) ||
           (message.sender_id === friendId && message.receiver_id === userId);
