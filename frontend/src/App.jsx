@@ -105,6 +105,12 @@ export default function App() {
 const [authLoading, setAuthLoading] = useState(true);
 const [profileLoaded, setProfileLoaded] = useState(false);
 const [databaseMembers, setDatabaseMembers] = useState([]);
+const [serverReloadVersion, setServerReloadVersion] = useState(0);
+const serverToOpenAfterReloadRef = useRef("");
+const [serverMemberships, setServerMemberships] = useState({
+  serverId: "",
+  userIds: [],
+});
 const [databaseChannels, setDatabaseChannels] = useState([]);
 const [databaseMessages, setDatabaseMessages] = useState([]);
 const [authEmail, setAuthEmail] = useState("");
@@ -498,6 +504,28 @@ const channelsByServer = {};
 });
 
 
+const { data: inviteData, error: inviteError } = await supabase
+  .from("server_invites")
+  .select("id, server_id, code, created_at, uses")
+  .in("server_id", serverIds);
+
+if (inviteError) {
+  console.error("Błąd pobierania zaproszeń:", inviteError);
+}
+
+const invitesByServer = {};
+(inviteData || []).forEach((invite) => {
+  if (!invitesByServer[invite.server_id]) {
+    invitesByServer[invite.server_id] = [];
+  }
+
+  invitesByServer[invite.server_id].push({
+    code: invite.code,
+    createdAt: invite.created_at,
+    uses: invite.uses,
+  });
+});
+
 const { data: roleData, error: roleError } = await supabase
   .from("server_roles")
   .select("id, server_id, name, color, permissions")
@@ -570,17 +598,34 @@ setServers((previous) => {
       categories: existing?.categories || [],
       channelMessages: existing?.channelMessages || { ogólny: [] },
       createdAt: item.created_at,
-      invites: existing?.invites || [],
+      invites: inviteError
+        ? existing?.invites || []
+        : invitesByServer[item.id] || [],
 roles: rolesByServer[item.id] || [],
 memberRoles: memberRolesByServer[item.id] || {},
     };
   });
 
-  setActiveServerId((currentId) =>
-    loadedServers.some((server) => server.id === currentId)
-      ? currentId
-      : loadedServers[0]?.id || ""
+  const serverToOpen = serverToOpenAfterReloadRef.current;
+  const shouldOpenJoinedServer = loadedServers.some(
+    (server) => server.id === serverToOpen
   );
+
+  setActiveServerId((currentId) =>
+    shouldOpenJoinedServer
+      ? serverToOpen
+      : loadedServers.some((server) => server.id === currentId)
+        ? currentId
+        : loadedServers[0]?.id || ""
+  );
+
+  if (shouldOpenJoinedServer) {
+    const joinedServer = loadedServers.find(
+      (server) => server.id === serverToOpen
+    );
+    setActiveChannel(joinedServer?.channels?.[0] || "");
+    serverToOpenAfterReloadRef.current = "";
+  }
 
   return loadedServers;
 });
@@ -588,7 +633,7 @@ memberRoles: memberRolesByServer[item.id] || {},
   }
 
   loadServers();
-}, [session]);
+}, [session, serverReloadVersion]);
 
 
 
@@ -601,6 +646,56 @@ memberRoles: memberRolesByServer[item.id] || {},
   );
 
   const activeServer = servers.find((server) => server.id === activeServerId) || null;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!session?.user?.id || !activeServerId) {
+      setServerMemberships({ serverId: "", userIds: [] });
+      return;
+    }
+
+    async function loadServerMemberships() {
+      const { data, error } = await supabase
+        .from("server_members")
+        .select("user_id")
+        .eq("server_id", activeServerId);
+
+      if (cancelled) return;
+
+      if (error) {
+        console.error("Błąd pobierania członków serwera:", error);
+        setServerMemberships({ serverId: activeServerId, userIds: [] });
+        return;
+      }
+
+      setServerMemberships({
+        serverId: activeServerId,
+        userIds: [...new Set((data || []).map((member) => member.user_id))],
+      });
+    }
+
+    loadServerMemberships();
+
+    const membershipChannel = supabase
+      .channel(`server-members-${activeServerId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "server_members",
+          filter: `server_id=eq.${activeServerId}`,
+        },
+        () => loadServerMemberships()
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(membershipChannel);
+    };
+  }, [session?.user?.id, activeServerId]);
   
   const channels = activeServer?.channels || [];
   const channelMessages = activeServer?.channelMessages || {};
@@ -1166,7 +1261,9 @@ const currentUser = {
 const serverMembers = [
   ...databaseMembers.filter(
     (member) =>
-      member.id !== session?.user?.id &&
+      serverMemberships.serverId === activeServerId &&
+      serverMemberships.userIds.includes(member.id) &&
+      member.id !== actorUserId &&
       !(kickedMembers[activeServerId] || []).includes(member.id) &&
       !(bannedMembers[activeServerId] || []).some(
         (item) =>
@@ -1174,7 +1271,10 @@ const serverMembers = [
           (item.until === null || item.until > Date.now())
       )
   ),
-  currentUser,
+  ...(serverMemberships.serverId === activeServerId &&
+  serverMemberships.userIds.includes(currentUser.id)
+    ? [currentUser]
+    : []),
 ].filter(
   (member) =>
     !(kickedMembers[activeServerId] || []).includes(member.id) &&
@@ -1728,8 +1828,8 @@ useEffect(() => {
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [generatedInvite, setGeneratedInvite] = useState("");
   const [pendingInviteCode, setPendingInviteCode] = useState(() => {
-  const match = window.location.pathname.match(/^\/invite\/([^/]+)$/);
-  return match ? match[1] : "";
+  const match = window.location.pathname.match(/^\/invite\/([^/]+)\/?$/i);
+  return match ? decodeURIComponent(match[1]) : "";
 });
   const [newServerName, setNewServerName] = useState("");
   const [newServerDescription, setNewServerDescription] = useState("");
@@ -1947,41 +2047,42 @@ useEffect(() => {
   if (!pendingInviteCode || !session?.user?.id) return;
 
   async function joinServerByInvite() {
-    const { data: invite, error: inviteError } = await supabase
-      .from("server_invites")
-      .select("id, server_id, code")
-      .eq("code", pendingInviteCode)
-      .maybeSingle();
+    try {
+      const { data: redemption, error } = await supabase.rpc(
+        "redeem_server_invite",
+        { p_code: pendingInviteCode }
+      );
 
-    if (inviteError || !invite) {
-      console.error("Błąd wyszukiwania zaproszenia:", inviteError);
-      showToast("Nie znaleziono takiego zaproszenia.", "error");
+      if (error || !redemption?.server_id) {
+        console.error("Błąd używania zaproszenia:", error);
+        showToast(error?.message || "Nie znaleziono takiego zaproszenia.", "error");
+        window.history.replaceState({}, "", "/");
+        setPendingInviteCode("");
+        return;
+      }
+
+      serverToOpenAfterReloadRef.current = redemption.server_id;
+      setActiveNavigation("precord");
+      setServerReloadVersion((version) => version + 1);
+      window.history.replaceState({}, "", "/");
       setPendingInviteCode("");
-      return;
-    }
 
-    const { error: joinError } = await supabase
-      .from("server_members")
-      .insert({
-        server_id: invite.server_id,
-        user_id: session.user.id,
-      });
-
-    if (joinError && joinError.code !== "23505") {
-      console.error("Błąd dołączania do serwera:", joinError);
-      showToast("Nie udało się dołączyć do serwera: " + joinError.message, "error");
+      showToast(
+        redemption.already_member
+          ? "Już należysz do tego serwera."
+          : "Dołączono do serwera!",
+        "success"
+      );
+    } catch (error) {
+      console.error("Błąd obsługi zaproszenia:", error);
+      showToast("Nie udało się użyć zaproszenia. Spróbuj ponownie.", "error");
+      window.history.replaceState({}, "", "/");
       setPendingInviteCode("");
-      return;
     }
-
-await loadServers();
-
-    showToast("Dołączono do serwera!", "success");
-    setPendingInviteCode("");
   }
 
   joinServerByInvite();
-}, [pendingInviteCode, session]);
+}, [pendingInviteCode, session?.user?.id]);
 
 
   useEffect(() => localStorage.setItem("precord_friends", JSON.stringify(friends)), [friends]);
@@ -6395,10 +6496,16 @@ localStorage.setItem("precord_avatar", newAvatar || "");
         <button
           type="button"
           className="save-profile-button"
-          onClick={() => {
-            navigator.clipboard.writeText(
-              `${window.location.origin}/invite/${generatedInvite}`
-            );
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(
+                `${window.location.origin}/invite/${generatedInvite}`
+              );
+              showToast("Skopiowano link zaproszenia!", "success");
+            } catch (error) {
+              console.error("Błąd kopiowania zaproszenia:", error);
+              showToast("Nie udało się skopiować linku.", "error");
+            }
           }}
         >
           <Copy size={16} />
@@ -7324,11 +7431,16 @@ localStorage.setItem("precord_avatar", newAvatar || "");
             <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
               <button
                 type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(
-                    `${window.location.origin}/invite/${invite.code}`
-                  );
-                  showToast("Skopiowano link zaproszenia!", "success");
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(
+                      `${window.location.origin}/invite/${invite.code}`
+                    );
+                    showToast("Skopiowano link zaproszenia!", "success");
+                  } catch (error) {
+                    console.error("Błąd kopiowania zaproszenia:", error);
+                    showToast("Nie udało się skopiować linku.", "error");
+                  }
                 }}
                 style={{
                   padding: "7px 12px",
@@ -7345,9 +7457,21 @@ localStorage.setItem("precord_avatar", newAvatar || "");
              
 <button
   type="button"
-  onClick={() => {
+  onClick={async () => {
     if (!hasServerPermission("manageInvites")) {
       showToast("Nie masz uprawnień do zarządzania zaproszeniami!", "error");
+      return;
+    }
+
+    const { error } = await supabase
+      .from("server_invites")
+      .delete()
+      .eq("server_id", activeServerId)
+      .eq("code", invite.code);
+
+    if (error) {
+      console.error("Błąd unieważniania zaproszenia:", error);
+      showToast("Nie udało się unieważnić zaproszenia.", "error");
       return;
     }
 
@@ -7363,6 +7487,8 @@ localStorage.setItem("precord_avatar", newAvatar || "");
           : server
       )
     );
+
+    showToast("Zaproszenie zostało unieważnione.", "success");
   }}
   style={{
     padding: "7px 12px",
