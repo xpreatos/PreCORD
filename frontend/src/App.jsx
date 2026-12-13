@@ -961,7 +961,7 @@ useEffect(() => {
       }
     )
     .subscribe((status) => {
-  console.log("STATUS DM REALTIME:", status);
+  console.log("STATUS PROFILES REALTIME:", status);
 });
 
   return () => {
@@ -1221,7 +1221,9 @@ return () => {
         );
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+      console.log("STATUS DM REALTIME:", status);
+    });
 
   return () => {
     cancelled = true;
