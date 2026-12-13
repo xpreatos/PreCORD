@@ -1827,6 +1827,11 @@ useEffect(() => {
   const [deleteServerConfirm, setDeleteServerConfirm] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [generatedInvite, setGeneratedInvite] = useState("");
+  const [serverInviteFriendPicker, setServerInviteFriendPicker] = useState("");
+  const [sendingServerInviteTo, setSendingServerInviteTo] = useState("");
+  const [pendingServerInvites, setPendingServerInvites] = useState([]);
+  const [serverInvitePromptOpen, setServerInvitePromptOpen] = useState(false);
+  const [respondingServerInviteId, setRespondingServerInviteId] = useState("");
   const [pendingInviteCode, setPendingInviteCode] = useState(() => {
   const match = window.location.pathname.match(/^\/invite\/([^/]+)\/?$/i);
   return match ? decodeURIComponent(match[1]) : "";
@@ -1912,7 +1917,7 @@ const searchResults = Object.entries(channelMessages)
   ).length;
 
   const notificationCount = settings.notifications
-    ? receivedFriendRequests.length + unreadDMCount
+    ? receivedFriendRequests.length + pendingServerInvites.length + unreadDMCount
     : 0;
 
   const sortedFriends = [...friends].sort((a, b) => {
@@ -2043,6 +2048,84 @@ useEffect(() => {
 
 
   
+useEffect(() => {
+  if (!session?.user?.id) {
+    setPendingServerInvites([]);
+    setServerInvitePromptOpen(false);
+    return;
+  }
+
+  let cancelled = false;
+  const userId = session.user.id;
+
+  async function loadPendingServerInvites() {
+    const { data, error } = await supabase
+      .from("server_invite_deliveries")
+      .select("id, server_id, sender_id, invite_code, server_name, sender_name, sender_username, created_at")
+      .eq("recipient_id", userId)
+      .eq("status", "pending")
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      console.error("Błąd pobierania zaproszeń do serwerów:", error);
+      return;
+    }
+
+    if (cancelled) return;
+    setPendingServerInvites(data || []);
+    setServerInvitePromptOpen((isOpen) => isOpen || (data || []).length > 0);
+  }
+
+  loadPendingServerInvites();
+
+  const invitationChannel = supabase
+    .channel(`server-invites-${userId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "server_invite_deliveries",
+        filter: `recipient_id=eq.${userId}`,
+      },
+      (payload) => {
+        if (cancelled) return;
+        const invitation = payload.new || payload.old;
+        if (!invitation?.id) return;
+
+        if (payload.eventType === "INSERT" && invitation.status === "pending") {
+          setPendingServerInvites((previous) =>
+            previous.some((item) => item.id === invitation.id)
+              ? previous
+              : [...previous, invitation].sort(
+                  (a, b) => new Date(a.created_at) - new Date(b.created_at)
+                )
+          );
+          setServerInvitePromptOpen(true);
+          return;
+        }
+
+        if (payload.eventType === "UPDATE" && invitation.status === "pending") {
+          setPendingServerInvites((previous) =>
+            previous.map((item) => item.id === invitation.id ? invitation : item)
+          );
+          return;
+        }
+
+        setPendingServerInvites((previous) =>
+          previous.filter((item) => item.id !== invitation.id)
+        );
+      }
+    )
+    .subscribe();
+
+  return () => {
+    cancelled = true;
+    supabase.removeChannel(invitationChannel);
+  };
+}, [session?.user?.id]);
+
+
 useEffect(() => {
   if (!pendingInviteCode || !session?.user?.id) return;
 
@@ -3041,6 +3124,86 @@ async function createServerInvite() {
   );
 
   return inviteCode;
+}
+
+
+async function sendServerInviteToFriend(invite, friend) {
+  if (!activeServer || !friend?.userId || !invite?.code) return;
+
+  if (!hasServerPermission("manageInvites")) {
+    showToast("Nie masz uprawnień do wysyłania zaproszeń.", "error");
+    return;
+  }
+
+  setSendingServerInviteTo(`${invite.code}:${friend.userId}`);
+
+  const { error } = await supabase.rpc("send_server_invite_to_friend", {
+    p_server_id: activeServer.id,
+    p_recipient_id: friend.userId,
+    p_invite_code: invite.code,
+  });
+
+  setSendingServerInviteTo("");
+
+  if (error) {
+    console.error("Błąd wysyłania zaproszenia do znajomego:", error);
+    showToast(
+      error.message?.includes("already pending")
+        ? "To zaproszenie jest już wysłane do tej osoby."
+        : error.message?.includes("already a member")
+          ? "Ta osoba jest już członkiem serwera."
+          : "Nie udało się wysłać zaproszenia.",
+      "error"
+    );
+    return;
+  }
+
+  showToast(`Wysłano zaproszenie do: ${friend.name}.`, "success");
+}
+
+
+async function respondToServerInvite(invitation, accept) {
+  if (!invitation?.id || !session?.user?.id) return;
+
+  setRespondingServerInviteId(invitation.id);
+
+  const { data: response, error } = await supabase.rpc(
+    "respond_to_server_invite",
+    {
+      p_delivery_id: invitation.id,
+      p_accept: accept,
+    }
+  );
+
+  setRespondingServerInviteId("");
+
+  if (error) {
+    console.error("Błąd odpowiedzi na zaproszenie do serwera:", error);
+    showToast("Nie udało się obsłużyć zaproszenia.", "error");
+    return;
+  }
+
+  setPendingServerInvites((previous) =>
+    previous.filter((item) => item.id !== invitation.id)
+  );
+
+  if (response?.status === "expired") {
+    showToast("To zaproszenie jest już nieaktualne.", "error");
+  } else if (accept && response?.server_id) {
+    serverToOpenAfterReloadRef.current = response.server_id;
+    setActiveNavigation("precord");
+    setServerReloadVersion((version) => version + 1);
+    showToast(
+      response.already_member
+        ? "Już należysz do tego serwera."
+        : "Dołączono do serwera!",
+      "success"
+    );
+  } else if (!accept) {
+    showToast("Zaproszenie odrzucone.", "success");
+  }
+
+  setServerInvitePromptOpen(pendingServerInvites.length > 1);
 }
 
 
@@ -4326,6 +4489,24 @@ setStatusMenuOpen(false);
                 </div>
 
                 <div className="notifications-list">
+                  {pendingServerInvites.length > 0 && (
+                    <button
+                      type="button"
+                      className="notification-item precord-notification-action"
+                      onClick={() => {
+                        setServerInvitePromptOpen(true);
+                        setNotificationsOpen(false);
+                      }}
+                    >
+                      <div className="notification-icon"><Users size={17} /></div>
+                      <div className="notification-content">
+                        <strong>Zaproszenia do serwera</strong>
+                        <p>Masz {pendingServerInvites.length} oczekujących zaproszeń.</p>
+                        <span>Sprawdź zaproszenia</span>
+                      </div>
+                    </button>
+                  )}
+
                   {receivedFriendRequests.length > 0 && (
                     <button type="button" className="notification-item precord-notification-action" onClick={goToFriendRequests}>
                       <div className="notification-icon"><UserPlus size={17} /></div>
@@ -4353,7 +4534,7 @@ setStatusMenuOpen(false);
                     </button>
                   ))}
 
-                  {receivedFriendRequests.length === 0 && unreadDMCount === 0 && (
+                  {receivedFriendRequests.length === 0 && pendingServerInvites.length === 0 && unreadDMCount === 0 && (
                     <div className="precord-no-notifications">
                       <CheckCheck size={25} />
                       <strong>Wszystko przeczytane!</strong>
@@ -6583,6 +6764,61 @@ localStorage.setItem("precord_avatar", newAvatar || "");
   </div>
 )}
 
+{serverInvitePromptOpen && pendingServerInvites[0] && (
+  <div
+    className="modal-overlay"
+    onClick={() => setServerInvitePromptOpen(false)}
+  >
+    <div
+      className="edit-profile-modal"
+      onClick={(event) => event.stopPropagation()}
+      style={{ width: "min(430px, calc(100vw - 32px))", textAlign: "center", position: "relative" }}
+    >
+      <button
+        type="button"
+        title="Później"
+        onClick={() => setServerInvitePromptOpen(false)}
+        style={{ position: "absolute", top: 12, right: 12, border: 0, background: "transparent", color: "#999", cursor: "pointer" }}
+      >
+        <X size={18} />
+      </button>
+
+      <div style={{ width: 54, height: 54, margin: "4px auto 16px", borderRadius: 16, display: "grid", placeItems: "center", background: "rgba(255, 173, 70, 0.12)", color: "#ffad46" }}>
+        <Users size={27} />
+      </div>
+      <h2>Zaproszenie do serwera</h2>
+      <p style={{ color: "#aaa", lineHeight: 1.55, marginTop: 10 }}>
+        <strong style={{ color: "#eee" }}>{pendingServerInvites[0].sender_name}</strong>
+        {" zaprasza Cię do serwera "}
+        <strong style={{ color: "#ffbd69" }}>{pendingServerInvites[0].server_name}</strong>
+        . Dołączyć?
+      </p>
+      {pendingServerInvites.length > 1 && (
+        <p style={{ color: "#888", fontSize: 12, marginTop: 8 }}>
+          Pozostałe zaproszenia pojawią się po odpowiedzi.
+        </p>
+      )}
+      <div className="modal-actions" style={{ justifyContent: "center", marginTop: 22 }}>
+        <button
+          type="button"
+          disabled={respondingServerInviteId === pendingServerInvites[0].id}
+          onClick={() => respondToServerInvite(pendingServerInvites[0], false)}
+        >
+          Odrzuć
+        </button>
+        <button
+          type="button"
+          disabled={respondingServerInviteId === pendingServerInvites[0].id}
+          className="save-profile-button"
+          onClick={() => respondToServerInvite(pendingServerInvites[0], true)}
+        >
+          {respondingServerInviteId === pendingServerInvites[0].id ? "Chwila…" : "Dołącz do serwera"}
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
 {/* USTAWIENIA SERWERA */}
 {serverSettingsOpen && activeServer && hasServerPermission("viewServerSettings") && (
   <div className="modal-overlay" onClick={() => setServerSettingsOpen(false)}>
@@ -7513,6 +7749,25 @@ localStorage.setItem("precord_avatar", newAvatar || "");
                 <Copy size={14} /> Kopiuj link
               </button>
 
+              <button
+                type="button"
+                onClick={() =>
+                  setServerInviteFriendPicker((currentCode) =>
+                    currentCode === invite.code ? "" : invite.code
+                  )
+                }
+                style={{
+                  padding: "7px 12px",
+                  background: "rgba(255, 173, 70, 0.10)",
+                  border: "1px solid rgba(255, 173, 70, 0.25)",
+                  borderRadius: 6,
+                  color: "#ffad46",
+                  cursor: "pointer",
+                }}
+              >
+                <UserPlus size={14} /> Zaproś znajomego
+              </button>
+
              
 <button
   type="button"
@@ -7562,6 +7817,58 @@ localStorage.setItem("precord_avatar", newAvatar || "");
 </button>
 
             </div>
+
+            {serverInviteFriendPicker === invite.code && (
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: 12,
+                  borderRadius: 8,
+                  background: "#18191d",
+                  border: "1px solid #34363f",
+                }}
+              >
+                <div style={{ color: "#ddd", fontSize: 13, marginBottom: 8 }}>
+                  Wyślij zaproszenie do znajomego
+                </div>
+                {friends.length === 0 ? (
+                  <div style={{ color: "#888", fontSize: 12 }}>
+                    Nie masz jeszcze znajomych, których możesz zaprosić.
+                  </div>
+                ) : (
+                  <div style={{ display: "grid", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                    {friends.map((friend) => {
+                      const sendKey = `${invite.code}:${friend.userId}`;
+                      const isSending = sendingServerInviteTo === sendKey;
+
+                      return (
+                        <div
+                          key={friend.userId}
+                          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
+                        >
+                          <span style={{ color: "#ccc", fontSize: 13 }}>{friend.name}</span>
+                          <button
+                            type="button"
+                            disabled={isSending}
+                            onClick={() => sendServerInviteToFriend(invite, friend)}
+                            style={{
+                              padding: "6px 10px",
+                              border: 0,
+                              borderRadius: 6,
+                              background: isSending ? "#555" : "#ffad46",
+                              color: "#171717",
+                              cursor: isSending ? "wait" : "pointer",
+                            }}
+                          >
+                            {isSending ? "Wysyłanie…" : "Wyślij"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ))}
       </div>
