@@ -4662,17 +4662,10 @@ textarea:focus-visible {
 }
 
 
-.dm-friend-avatar img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 50%;
-  display: block;
-}
-
 .dm-friend-avatar {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
   position: relative;
   overflow: hidden;
   border-radius: 50%;
