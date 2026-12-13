@@ -4715,6 +4715,36 @@ textarea:focus-visible {
   font-weight: 700;
 }
 
+/* Ujednolicone proporcje avatarów: prostokątne pliki są kadrowane do kwadratu, nie rozciągane. */
+.avatar,
+.message-avatar,
+.member-avatar,
+.dm-avatar,
+.dm-header-avatar,
+.dm-info-avatar,
+.dm-start-avatar,
+.dm-friend-avatar,
+.mention-avatar {
+  aspect-ratio: 1 / 1;
+  flex-shrink: 0;
+}
+
+.avatar > img,
+.message-avatar > img,
+.member-avatar > img,
+.dm-avatar > img,
+.dm-header-avatar > img,
+.dm-info-avatar > img,
+.dm-start-avatar > img,
+.dm-friend-avatar > img,
+.mention-avatar > img {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
 
 .dm-friend-item {
   margin-left: -12px;
