@@ -4072,11 +4072,29 @@ if (!session) {
   return (
     <div className="auth-screen">
       <div className="auth-card">
-        <h1>PreCORD</h1>
-        <p>{isRegistering ? "Utwórz konto" : "Witaj ponownie!"}</p>
+        <div className="auth-brand">
+          <img src="/precord-logo.png" alt="Logo PreCORD" />
+          <div className="auth-brand-copy">
+            <strong>PreCORD</strong>
+            <span>Twoje miejsce do rozmów</span>
+          </div>
+        </div>
+
+        <div className="auth-divider" />
+
+        <div className="auth-heading">
+          <span>{isRegistering ? "DOŁĄCZ DO SPOŁECZNOŚCI" : "MIŁO CIĘ ZNOWU WIDZIEĆ"}</span>
+          <h1>{isRegistering ? "Utwórz konto" : "Witaj ponownie"}</h1>
+          <p>
+            {isRegistering
+              ? "Załóż konto i zacznij rozmawiać ze znajomymi."
+              : "Zaloguj się, aby wrócić do swoich rozmów."}
+          </p>
+        </div>
 
         <input
           type="email"
+          autoComplete="email"
           placeholder="Adres e-mail"
           value={authEmail}
           onChange={(e) => setAuthEmail(e.target.value)}
@@ -4084,6 +4102,7 @@ if (!session) {
 
         <input
           type="password"
+          autoComplete={isRegistering ? "new-password" : "current-password"}
           placeholder="Hasło"
           value={authPassword}
           onChange={(e) => setAuthPassword(e.target.value)}
@@ -4103,17 +4122,22 @@ if (!session) {
   </div>
 )}
 
-        <button type="button" onClick={handleAuth}>
+        <button className="auth-submit" type="button" onClick={handleAuth}>
     {isRegistering ? "Zarejestruj się" : "Zaloguj się"}
   </button>
 
           <button
+            className="auth-toggle"
             type="button"
-            onClick={() => setIsRegistering(!isRegistering)}
+            onClick={() => {
+              setIsRegistering((registering) => !registering);
+              setAuthSuccess("");
+              setAuthError("");
+            }}
           >
             {isRegistering
-              ? "Mam już konto"
-              : "Nie mam jeszcze konta"}
+              ? "Mam już konto? Zaloguj się"
+              : "Nie mam jeszcze konta? Zarejestruj się"}
           </button>
         </div>
       </div>
