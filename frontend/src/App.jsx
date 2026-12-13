@@ -764,11 +764,12 @@ useEffect(() => {
   const messagesChannel = supabase
     .channel(`messages-${databaseChannel.id}`)
     .on("broadcast", { event: "typing" }, (payload) => {
-      if (cancelled || payload.userId === session?.user?.id) return;
+      const typingEvent = payload?.payload || payload || {};
+      if (cancelled || typingEvent.userId === session?.user?.id) return;
 
       const typingName =
-        databaseMembers.find((member) => member.id === payload.userId)?.name ||
-        payload.username;
+        databaseMembers.find((member) => member.id === typingEvent.userId)?.name ||
+        typingEvent.username;
       if (!typingName) return;
 
       setServerTypingName(typingName);
@@ -802,8 +803,11 @@ useEffect(() => {
 
   serverTypingChannelRef.current = messagesChannel;
   serverTypingReadyRef.current = false;
-  messagesChannel.subscribe((status) => {
+  messagesChannel.subscribe((status, error) => {
     console.log("STATUS REALTIME:", status);
+    if (error || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+      console.error("Błąd subskrypcji kanału wiadomości:", status, error);
+    }
     if (serverTypingChannelRef.current === messagesChannel) {
       serverTypingReadyRef.current = status === "SUBSCRIBED";
     }
@@ -1028,6 +1032,11 @@ function sendTypingBroadcast(channelRef, readyRef, lastSentAtRef) {
         userId: session.user.id,
         username,
       },
+    })
+    .then((status) => {
+      if (status !== "ok") {
+        console.warn("Status pisania nie został wysłany:", status);
+      }
     })
     .catch((error) => console.warn("Nie udało się wysłać statusu pisania:", error));
 }
@@ -1469,9 +1478,10 @@ return () => {
   const channel = supabase
     .channel(`dm-${[userId, friendId].sort().join("-")}`)
     .on("broadcast", { event: "typing" }, (payload) => {
-      if (cancelled || payload.userId !== friendId) return;
+      const typingEvent = payload?.payload || payload || {};
+      if (cancelled || typingEvent.userId !== friendId) return;
 
-      setDmTypingName(friend.name || payload.username || "Użytkownik");
+      setDmTypingName(friend.name || typingEvent.username || "Użytkownik");
       clearTimeout(dmTypingTimeoutRef.current);
       dmTypingTimeoutRef.current = setTimeout(() => {
         setDmTypingName("");
@@ -1525,8 +1535,11 @@ return () => {
 
   dmTypingChannelRef.current = channel;
   dmTypingReadyRef.current = false;
-  channel.subscribe((status) => {
+  channel.subscribe((status, error) => {
     console.log("STATUS DM REALTIME:", status);
+    if (error || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+      console.error("Błąd subskrypcji DM:", status, error);
+    }
     if (dmTypingChannelRef.current === channel) {
       dmTypingReadyRef.current = status === "SUBSCRIBED";
     }
