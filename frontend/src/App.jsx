@@ -2433,13 +2433,13 @@ async function toggleMemberRole(memberId, roleId) {
 
     if (
       targetHighestRoleIndex !== -1 &&
-      targetHighestRoleIndex < myHighestRoleIndex
+      targetHighestRoleIndex <= myHighestRoleIndex
     ) {
       setPermissionMessage("Nie możesz zarządzać członkiem o wyższej randze!");
       return;
     }
 
-    if (selectedRoleIndex < myHighestRoleIndex) {
+    if (selectedRoleIndex <= myHighestRoleIndex) {
       setPermissionMessage("Nie możesz nadawać ani odbierać rangi wyższej od swojej!");
       return;
     }
@@ -2525,7 +2525,7 @@ function deleteServerRole(roleId) {
 
    if (
   myHighestRoleIndex === -1 ||
-  selectedRoleIndex < myHighestRoleIndex
+  selectedRoleIndex <= myHighestRoleIndex
 ) {
       showToast("Nie możesz usuwać ról równych lub wyższych od swojej!", "error");
       return;
@@ -2568,7 +2568,8 @@ function moveServerRole(roleId, direction) {
 
     if (
   myHighestRoleIndex === -1 ||
-  selectedRoleIndex < myHighestRoleIndex
+  selectedRoleIndex <= myHighestRoleIndex ||
+  targetIndex <= myHighestRoleIndex
 ) {
       showToast("Nie możesz przesuwać ról równych lub wyższych od swojej!", "error");
       return;
@@ -2628,7 +2629,7 @@ function updateServerRolePermission(roleId, permission, enabled) {
 
    if (
   myHighestRoleIndex === -1 ||
-  selectedRoleIndex < myHighestRoleIndex
+  selectedRoleIndex <= myHighestRoleIndex
 ) {
       showToast("Nie możesz edytować uprawnień roli równej lub wyższej od swojej!", "error");
       return;
@@ -2685,7 +2686,7 @@ function canManageMember(targetMemberId) {
   if (myHighestRole === -1) return false;
   if (targetHighestRole === -1) return true;
 
-  return myHighestRole <= targetHighestRole;
+  return myHighestRole < targetHighestRole;
 }
 
 
@@ -3742,6 +3743,11 @@ if (!databaseChannel) {
   return;
 }
     if ((!text && !pendingAttachment) || !activeServerId || !activeChannel) return;
+    if (!hasServerPermission("sendMessages")) {
+      showToast("Nie masz uprawnień do wysyłania wiadomości na tym serwerze.", "error");
+      return;
+    }
+
     const currentMute = (mutedMembers[activeServerId] || []).find(
   (item) => item.id === currentUserId
 );
@@ -5460,6 +5466,7 @@ setStatusMenuOpen(false);
       ref={attachmentInputRef}
       type="file"
       accept="image/*"
+      disabled={!hasServerPermission("sendMessages")}
       onChange={handleAttachmentChange}
       style={{ display: "none" }}
     />
@@ -5467,6 +5474,7 @@ setStatusMenuOpen(false);
     <button
       className="add-attachment"
       type="button"
+      disabled={!hasServerPermission("sendMessages")}
       title="Dodaj obraz"
       onClick={() => attachmentInputRef.current?.click()}
     >
@@ -5474,11 +5482,12 @@ setStatusMenuOpen(false);
     </button>
 
     <input
+      disabled={!hasServerPermission("sendMessages")}
       value={message}
       onChange={(event) => {
         const value = event.target.value;
         setMessage(value);
-        if (value.trim()) {
+        if (value.trim() && hasServerPermission("sendMessages")) {
           sendTypingBroadcast(
             serverTypingChannelRef,
             serverTypingReadyRef,
@@ -5495,7 +5504,11 @@ setStatusMenuOpen(false);
       placeholder={`Napisz na #${activeChannel}...`}
     />
 
-    <button className="send-button" onClick={sendMessage}>
+    <button
+      className="send-button"
+      disabled={!hasServerPermission("sendMessages")}
+      onClick={sendMessage}
+    >
       <Send size={19} />
     </button>
   </div>
