@@ -4682,9 +4682,9 @@ textarea:focus-visible {
 
 .dm-friend-avatar img {
   position: absolute;
-  inset: 10%;
-  width: 80%;
-  height: 80%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
   border-radius: 50%;
   display: block;
@@ -4698,3 +4698,7 @@ textarea:focus-visible {
 }
 
 
+.dm-friend-item {
+  margin-left: -12px;
+  width: calc(100% + 12px);
+}

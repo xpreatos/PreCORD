@@ -1337,6 +1337,7 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
   const channelMenuRef = useRef(null);
   const notificationsRef = useRef(null);
   const chatNotificationsRef = useRef(null);
+  const dmMessagesEndRef = useRef(null);
 
   const activeDM = dmConversations.find((item) => item.id === activeDmId);
 
@@ -1385,6 +1386,16 @@ const searchResults = Object.entries(channelMessages)
   const filteredDMMessages = (activeDM?.messages || []).filter((msg) =>
     (msg.text || "").toLowerCase().includes(dmMessageSearch.trim().toLowerCase())
   );
+useEffect(() => {
+  dmMessagesEndRef.current?.scrollIntoView({
+    behavior: "smooth",
+  });
+}, [activeDM?.tag, activeDM?.messages]);
+
+
+
+
+
 
   // ZAPIS DANYCH
   useEffect(() => {
@@ -3989,10 +4000,12 @@ setStatusMenuOpen(false);
                     </div>
                   ))}
 
-                  {dmMessageSearch && filteredDMMessages.length === 0 && (
-                    <div className="dm-no-search-results">Nie znaleziono wiadomości pasujących do wyszukiwania.</div>
-                  )}
-                </div>
+{dmMessageSearch && filteredDMMessages.length === 0 && (
+  <div className="dm-no-search-results">Nie znaleziono wiadomości pasujących do wyszukiwania.</div>
+)}
+
+<div ref={dmMessagesEndRef} />
+</div>
 
                 {dmReplyTo && (
                   <div className="precord-reply-composer">
