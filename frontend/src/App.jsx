@@ -5719,8 +5719,8 @@ const unassignedMembers = onlineMembers.filter((member) => {
 
 {hasServerPermission("manageRoles") &&
   canManageMember(selectedMember) &&
-  selectedMember !== currentUserId &&
-  selectedMember !== activeServer?.ownerId && (
+  (selectedMember !== actorUserId || activeServer?.ownerId === actorUserId) &&
+  (selectedMember !== activeServer?.ownerId || activeServer?.ownerId === actorUserId) && (
     <button
       onClick={() => setShowMemberRoles(true)}
       style={{
