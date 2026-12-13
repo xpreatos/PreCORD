@@ -3949,15 +3949,25 @@ setStatusMenuOpen(false);
             {activeDM ? (
               <>
                 <button type="button" onClick={() => openProfile(friends.find((item) => item.tag === activeDM.tag) || activeDM)} style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}>
-                  <div className="dm-info-avatar">
-                    {activeDM.name.charAt(0).toUpperCase()}
-                    <span className={`status-dot ${activeDM.status || "offline"}`} />
-                  </div>
+              <div className="dm-info-avatar">
+  {friends.find((item) => item.tag === activeDM.tag)?.avatar ? (
+    <img
+      src={friends.find((item) => item.tag === activeDM.tag).avatar}
+      alt={activeDM.name}
+      className="dm-info-avatar-image"
+    />
+  ) : (
+    activeDM.name.charAt(0).toUpperCase()
+  )}
+  <span className={`status-dot ${friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline"}`} />
+</div>
                   <strong className="dm-info-name">{activeDM.name}</strong>
                 </button>
-                <span className="dm-info-status">{statusLabels[activeDM.status || "offline"]}</span>
+                <span className="dm-info-status">{statusLabels[friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline"]}</span>
                 <p className="dm-info-description">
-                  {activeDM.status === "online" ? "Aktywny/a teraz" : formatLastSeen(activeDM.lastSeen)}
+                  {(friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline") === "online"
+  ? "Aktywny/a teraz"
+  : formatLastSeen(activeDM.lastSeen)}
                 </p>
                 <p className="dm-info-description">Prywatna rozmowa w PreCORD.</p>
                 {activeDM.tag && (
