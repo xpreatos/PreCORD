@@ -3663,11 +3663,11 @@ setStatusMenuOpen(false);
                     sortedFriends.map((friend) => (
                       <div className="dm-pending-item dm-friend-item" key={friend.tag}>
                         <button type="button" className="dm-friend-name" onClick={() => openProfile(friend)}>
-                          <span className="dm-friend-avatar">
+                        <span className="dm-friend-avatar">
   {friend.avatar ? (
     <img src={friend.avatar} alt={friend.name} />
   ) : (
-    friend.name.charAt(0).toUpperCase()
+    <span>{friend.name.charAt(0).toUpperCase()}</span>
   )}
 </span>
                           <span className="dm-friend-details">
