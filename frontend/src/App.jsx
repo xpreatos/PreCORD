@@ -3142,7 +3142,9 @@ async function sendDMMessage() {
 if (error) {
   console.error("Błąd wysyłania DM:", error);
 
-  if (error.message?.includes("Nie możesz wysłać wiadomości")) {
+  if (error.message?.includes("MESSAGE_RATE_LIMIT:")) {
+    showToast(error.message.split("MESSAGE_RATE_LIMIT:").pop().trim(), "error");
+  } else if (error.message?.includes("Nie możesz wysłać wiadomości")) {
     showToast("Ten użytkownik Cię zablokował.", "error");
   } else {
     showToast("Nie udało się wysłać wiadomości.", "error");
@@ -3714,7 +3716,11 @@ const { data: savedMessage, error } = result;
 
 if (error) {
   console.error("Błąd zapisywania wiadomości:", error);
-  showToast("Nie udało się wysłać wiadomości.", "error");
+  if (error.message?.includes("MESSAGE_RATE_LIMIT:")) {
+    showToast(error.message.split("MESSAGE_RATE_LIMIT:").pop().trim(), "error");
+  } else {
+    showToast("Nie udało się wysłać wiadomości.", "error");
+  }
   return;
 }
 
