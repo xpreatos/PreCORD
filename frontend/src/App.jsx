@@ -1779,6 +1779,11 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
   const serverTypingReadyRef = useRef(false);
   const serverTypingLastSentAtRef = useRef(0);
   const serverTypingTimeoutRef = useRef(null);
+  const messageSendLimiterRef = useRef({
+    timestamps: [],
+    lastSentAt: 0,
+    inFlight: false,
+  });
 
   const activeDM = dmConversations.find((item) => item.id === activeDmId);
 
@@ -3056,6 +3061,39 @@ function copyText(text, label = "Skopiowano!") {
 
     // WIADOMOŚCI PRYWATNE
 
+async function sendWithRateLimit(sendRequest) {
+  const now = Date.now();
+  const limiter = messageSendLimiterRef.current;
+  limiter.timestamps = limiter.timestamps.filter((timestamp) => now - timestamp < 10000);
+
+  if (limiter.inFlight) {
+    showToast("Wysyłanie poprzedniej wiadomości jeszcze trwa.", "error");
+    return null;
+  }
+
+  const cooldownRemaining = 750 - (now - limiter.lastSentAt);
+  if (cooldownRemaining > 0) {
+    showToast(`Odczekaj ${Math.ceil(cooldownRemaining / 100) / 10} s przed kolejną wiadomością.`, "error");
+    return null;
+  }
+
+  if (limiter.timestamps.length >= 6) {
+    const waitSeconds = Math.ceil((10000 - (now - limiter.timestamps[0])) / 1000);
+    showToast(`Limit wiadomości: 6 na 10 s. Spróbuj za ${waitSeconds} s.`, "error");
+    return null;
+  }
+
+  limiter.inFlight = true;
+  limiter.lastSentAt = now;
+  limiter.timestamps.push(now);
+
+  try {
+    return await sendRequest();
+  } finally {
+    limiter.inFlight = false;
+  }
+}
+
 async function sendDMMessage() {
   const text = dmMessage.trim();
 
@@ -3078,23 +3116,28 @@ async function sendDMMessage() {
     return;
   }
 
-  const { data, error } = await supabase
-    .from("direct_messages")
-    .insert({
-      sender_id: session.user.id,
-      receiver_id: friend.userId,
-      text,
-      attachment: pendingAttachment,
-      reply_to: dmReplyTo
-        ? {
-            id: dmReplyTo.id,
-            name: dmReplyTo.name,
-            text: dmReplyTo.text || dmReplyTo.attachment?.name || "Załącznik",
-          }
-        : null,
-    })
-    .select()
-    .single();
+  const result = await sendWithRateLimit(() =>
+    supabase
+      .from("direct_messages")
+      .insert({
+        sender_id: session.user.id,
+        receiver_id: friend.userId,
+        text,
+        attachment: pendingAttachment,
+        reply_to: dmReplyTo
+          ? {
+              id: dmReplyTo.id,
+              name: dmReplyTo.name,
+              text: dmReplyTo.text || dmReplyTo.attachment?.name || "Załącznik",
+            }
+          : null,
+      })
+      .select()
+      .single()
+  );
+
+  if (!result) return;
+  const { data, error } = result;
 
 if (error) {
   console.error("Błąd wysyłania DM:", error);
@@ -3653,16 +3696,21 @@ if (
       reactions: [],
     };
 
-const { data: savedMessage, error } = await supabase
-  .from("server_messages")
-  .insert({
-    server_id: activeServerId,
-    channel_id: databaseChannel.id,
-    user_id: session.user.id,
-    content: text,
-  })
-  .select()
-  .single();
+const result = await sendWithRateLimit(() =>
+  supabase
+    .from("server_messages")
+    .insert({
+      server_id: activeServerId,
+      channel_id: databaseChannel.id,
+      user_id: session.user.id,
+      content: text,
+    })
+    .select()
+    .single()
+);
+
+if (!result) return;
+const { data: savedMessage, error } = result;
 
 if (error) {
   console.error("Błąd zapisywania wiadomości:", error);
