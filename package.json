@@ -1,11 +1,11 @@
 {
   "name": "precord-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "main.js",
   "scripts": {
-  "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\"",
-  "build": "npm.cmd run build --prefix frontend && electron-builder"
-},
+    "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\"",
+    "build": "npm.cmd run build --prefix frontend && electron-builder"
+  },
   "devDependencies": {
     "concurrently": "^10.1.0",
     "electron": "^40.0.0",
@@ -13,22 +13,30 @@
     "wait-on": "^9.5.1"
   },
   "build": {
-  "appId": "com.precord.desktop",
-  "productName": "PreCORD",
-  "directories": {
-    "output": "release"
+    "appId": "com.precord.desktop",
+    "productName": "PreCORD",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "frontend/dist/**/*",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "precord-icon.ico"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "xpreatos",
+      "repo": "PreCORD"
+    }
   },
-  "files": [
-    "main.js",
-    "frontend/dist/**/*",
-    "node_modules/**/*"
-  ],
-  "win": {
-    "target": "nsis",
-    "icon": "precord-icon.ico"
-  }
-},
   "allowScripts": {
     "electron@40.10.6": true
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

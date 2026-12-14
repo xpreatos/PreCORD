@@ -1,5 +1,6 @@
 const { app, BrowserWindow } = require("electron");
 const path = require("path");
+const { autoUpdater } = require("electron-updater");
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -21,6 +22,10 @@ icon: path.join(__dirname, "precord-icon.ico"),
 app.whenReady().then(() => {
   app.setAppUserModelId("com.precord.desktop");
   createWindow();
+
+  if (app.isPackaged) {
+    autoUpdater.checkForUpdatesAndNotify();
+  }
 });
 
 
