@@ -1998,7 +1998,7 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
     if (!settings.notifications || !settings.sound) return;
 
     try {
-      const audio = new Audio("/powiadomienieprecord.mp3");
+      const audio = new Audio("/pow.mp3");
       audio.volume = 0.55;
       audio.play().catch(() => {});
     } catch {
