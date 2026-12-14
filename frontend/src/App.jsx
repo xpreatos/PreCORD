@@ -4951,15 +4951,6 @@ setStatusMenuOpen(false);
       <img
         src={msg.attachment.data}
         alt={msg.attachment.name || "Obraz"}
-        style={{
-          maxWidth: "320px",
-          maxHeight: "260px",
-          width: "auto",
-          height: "auto",
-          objectFit: "contain",
-          borderRadius: "10px",
-          display: "block",
-        }}
       />
     )}
     <span>{msg.attachment.name}</span>
@@ -6178,8 +6169,8 @@ const unassignedMembers = onlineMembers.filter((member) => {
         }
         .precord-reply-preview strong { color:#ffbd70; flex-shrink:0; }
         .precord-reply-preview span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-        .precord-message-attachment { display:grid; gap:5px; margin-top:7px; color:#999; font-size:11px; }
-        .precord-message-attachment img { max-width:min(360px,100%); max-height:280px; object-fit:contain; border-radius:8px; border:1px solid #383838; }
+        .precord-message-attachment { display:flex; flex-direction:column; align-items:flex-start; gap:5px; width:min(360px,100%); margin-top:7px; color:#999; font-size:11px; }
+        .precord-message-attachment img { display:block; width:100%; height:220px; object-fit:contain; border-radius:8px; border:1px solid #383838; background:#181818; }
         .precord-reply-composer,.precord-attachment-pending {
           display:flex; align-items:center; justify-content:space-between; gap:10px;
           padding:8px 12px; margin:0 14px 7px; border-left:2px solid #ffad46;
