@@ -1,6 +1,6 @@
 {
   "name": "precord-desktop",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "main": "main.js",
   "scripts": {
     "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\"",
@@ -24,15 +24,17 @@
       "frontend/dist/**/*",
       "node_modules/**/*"
     ],
-    "win": {
-      "target": "nsis",
-      "icon": "precord-icon.ico"
-    },
-    "publish": {
-      "provider": "github",
-      "owner": "xpreatos",
-      "repo": "PreCORD"
-    }
+"win": {
+  "target": "nsis",
+  "icon": "precord-icon.ico",
+  "artifactName": "PreCORD-Setup-${version}.${ext}"
+},
+"publish": {
+  "provider": "github",
+  "owner": "xpreatos",
+  "repo": "PreCORD",
+  "releaseType": "release"
+}
   },
   "allowScripts": {
     "electron@40.10.6": true
