@@ -4400,7 +4400,10 @@ if (!session) {
                 )}
                 <span className={`profile-status-dot ${userStatus}`} />
               </div>
-              <span className="topbar-profile-name">{username}</span>
+              <span className="topbar-profile-identity">
+                <span className="topbar-profile-name">{username}</span>
+                <span className="topbar-profile-tag">{userTag}</span>
+              </span>
             </button>
 
             {profileMenuOpen && (
