@@ -9,7 +9,7 @@ function createWindow() {
     minHeight: 600,
 autoHideMenuBar: true,
 backgroundColor: "#111111",
-icon: path.join(__dirname, "frontend", "public", "precord-logo.png"),
+icon: path.join(__dirname, "precord-icon.ico"),
   });
 
   if (app.isPackaged) {
