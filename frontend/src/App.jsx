@@ -896,6 +896,24 @@ useEffect(() => {
           return [...previous, payload.new];
         });
       }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "UPDATE",
+        schema: "public",
+        table: "server_messages",
+        filter: `server_id=eq.${activeServerId}`,
+      },
+      (payload) => {
+        if (cancelled || payload.new.channel_id !== databaseChannel.id) return;
+
+        setDatabaseMessages((previous) =>
+          previous.map((message) =>
+            message.id === payload.new.id ? payload.new : message
+          )
+        );
+      }
     );
 
   serverTypingChannelRef.current = messagesChannel;
@@ -4017,28 +4035,55 @@ setDatabaseMessages((previous) => [
   }
 
  
-function saveEditedMessage() {
-  if (!editedMessageText.trim() || !activeChannel) return;
+async function saveEditedMessage() {
+  const content = editedMessageText.trim();
+  if (!content || !activeChannel || !editingMessageId) return;
 
-  const messageToEdit = (channelMessages[activeChannel] || []).find(
-    (msg) => msg.id === editingMessageId
+  const messageToEdit = databaseMessages.find(
+    (msg) => String(msg.id) === String(editingMessageId)
   );
 
-  if (!messageToEdit) return;
+  if (!messageToEdit) {
+    showToast("Nie znaleziono wiadomości do edycji.", "error");
+    return;
+  }
 
   if (
-    !messageToEdit.isOwn &&
+    messageToEdit.user_id !== session?.user?.id &&
     !hasServerPermission("manageMessages")
   ) {
     showToast("Nie masz uprawnień do edytowania cudzych wiadomości!", "error");
     return;
   }
 
+  const { data: updatedMessage, error } = await supabase.rpc("edit_server_message", {
+    p_message_id: editingMessageId,
+    p_content: content,
+  });
+
+  if (error) {
+    console.error("Błąd edytowania wiadomości:", error);
+    showToast(
+      error.code === "42501"
+        ? "Nie masz uprawnień do edytowania tej wiadomości."
+        : "Nie udało się zapisać wiadomości.",
+      "error"
+    );
+    return;
+  }
+
+  setDatabaseMessages((previous) =>
+    previous.map((msg) =>
+      String(msg.id) === String(updatedMessage.id)
+        ? { ...msg, content: updatedMessage.content, edited_at: updatedMessage.edited_at }
+        : msg
+    )
+  );
   setChannelMessages((previous) => ({
     ...previous,
     [activeChannel]: (previous[activeChannel] || []).map((msg) =>
-      msg.id === editingMessageId
-        ? { ...msg, text: editedMessageText.trim(), edited: true }
+      String(msg.id) === String(editingMessageId)
+        ? { ...msg, text: content, edited: true }
         : msg
     ),
   }));
@@ -5545,8 +5590,8 @@ setStatusMenuOpen(false);
                                 }}
                                 autoFocus
                               />
-                              <button onClick={saveEditedMessage}>Zapisz</button>
-                              <button onClick={() => {
+                              <button type="button" onClick={saveEditedMessage}>Zapisz</button>
+                              <button type="button" onClick={() => {
                                 setEditingMessageId(null);
                                 setEditedMessageText("");
                               }}>Anuluj</button>
