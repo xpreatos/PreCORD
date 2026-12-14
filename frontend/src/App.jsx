@@ -3170,7 +3170,13 @@ async function sendServerInviteToFriend(invite, friend) {
     sender_id: session.user.id,
     receiver_id: friend.userId,
     text: `Zapraszam Cię do serwera ${activeServer.name}!\n${inviteLink}`,
-    attachment: null,
+    attachment: {
+      type: "server_invite",
+      code: invite.code,
+      url: inviteLink,
+      serverName: activeServer.name,
+      serverIcon: activeServer.icon || "",
+    },
     reply_to: null,
   });
 
@@ -3232,14 +3238,14 @@ async function respondToServerInvite(invitation, accept) {
   setServerInvitePromptOpen(pendingServerInvites.length > 1);
 }
 
-async function joinServerFromInviteLink() {
-  if (!pendingInviteCode || !session?.user?.id || joiningInviteLink) return;
+async function joinServerFromInviteLink(inviteCode = pendingInviteCode) {
+  if (!inviteCode || !session?.user?.id || joiningInviteLink) return;
 
   setJoiningInviteLink(true);
   try {
     const { data: redemption, error } = await supabase.rpc(
       "redeem_server_invite",
-      { p_code: pendingInviteCode }
+      { p_code: inviteCode }
     );
 
     if (error || !redemption?.server_id) {
@@ -3253,7 +3259,7 @@ async function joinServerFromInviteLink() {
     setServerReloadVersion((version) => version + 1);
 
     const linkedDelivery = pendingServerInvites.find(
-      (invitation) => invitation.invite_code === pendingInviteCode
+      (invitation) => invitation.invite_code === inviteCode
     );
     if (linkedDelivery) {
       const { error: deliveryError } = await supabase.rpc(
@@ -3270,8 +3276,10 @@ async function joinServerFromInviteLink() {
       }
     }
 
-    window.history.replaceState({}, "", "/");
-    setPendingInviteCode("");
+    if (inviteCode === pendingInviteCode) {
+      window.history.replaceState({}, "", "/");
+      setPendingInviteCode("");
+    }
 
     showToast(
       redemption.already_member
@@ -3285,6 +3293,40 @@ async function joinServerFromInviteLink() {
   } finally {
     setJoiningInviteLink(false);
   }
+}
+
+function renderServerInviteCard(invite) {
+  const icon = invite?.serverIcon || "";
+  const iconIsImage = /^(https?:\/\/|data:image\/|\/)/i.test(icon);
+
+  return (
+    <div
+      className="dm-server-invite-card"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <div className="dm-server-invite-icon">
+        {iconIsImage ? (
+          <img src={icon} alt="" />
+        ) : icon ? (
+          <span>{icon}</span>
+        ) : (
+          <Users size={22} />
+        )}
+      </div>
+      <div className="dm-server-invite-details">
+        <span>Zaproszenie do serwera</span>
+        <strong>{invite?.serverName || "Serwer PreCORD"}</strong>
+      </div>
+      <button
+        type="button"
+        className="dm-server-invite-join"
+        disabled={joiningInviteLink}
+        onClick={() => joinServerFromInviteLink(invite.code)}
+      >
+        {joiningInviteLink ? "Dołączanie…" : "Dołącz"}
+      </button>
+    </div>
+  );
 }
 
 
@@ -5074,7 +5116,12 @@ setStatusMenuOpen(false);
                             <span>{msg.replyTo.text}</span>
                           </div>
                         )}
-{msg.attachment && (
+                        {msg.attachment?.type === "server_invite" && msg.text && (
+                          <p>{renderDMTextWithLinks(msg.text)}</p>
+                        )}
+{msg.attachment?.type === "server_invite" ? (
+  renderServerInviteCard(msg.attachment)
+) : msg.attachment && (
   <div className="precord-message-attachment">
     {msg.attachment.data && (
       <img
@@ -5085,7 +5132,7 @@ setStatusMenuOpen(false);
     <span>{msg.attachment.name}</span>
   </div>
 )}
-                        {msg.text && (
+                        {msg.text && msg.attachment?.type !== "server_invite" && (
                           <p>{renderDMTextWithLinks(msg.text)}</p>
                         )}
                       </div>
