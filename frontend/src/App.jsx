@@ -1855,6 +1855,7 @@ useEffect(() => {
   const match = window.location.pathname.match(/^\/invite\/([^/]+)\/?$/i);
   return match ? decodeURIComponent(match[1]) : "";
 });
+  const [joiningInviteLink, setJoiningInviteLink] = useState(false);
   const [newServerName, setNewServerName] = useState("");
   const [newServerDescription, setNewServerDescription] = useState("");
   const [newServerIcon, setNewServerIcon] = useState("/precord-logo.png");
@@ -2167,48 +2168,6 @@ useEffect(() => {
     supabase.removeChannel(invitationChannel);
   };
 }, [session?.user?.id]);
-
-
-useEffect(() => {
-  if (!pendingInviteCode || !session?.user?.id) return;
-
-  async function joinServerByInvite() {
-    try {
-      const { data: redemption, error } = await supabase.rpc(
-        "redeem_server_invite",
-        { p_code: pendingInviteCode }
-      );
-
-      if (error || !redemption?.server_id) {
-        console.error("Błąd używania zaproszenia:", error);
-        showToast(error?.message || "Nie znaleziono takiego zaproszenia.", "error");
-        window.history.replaceState({}, "", "/");
-        setPendingInviteCode("");
-        return;
-      }
-
-      serverToOpenAfterReloadRef.current = redemption.server_id;
-      setActiveNavigation("precord");
-      setServerReloadVersion((version) => version + 1);
-      window.history.replaceState({}, "", "/");
-      setPendingInviteCode("");
-
-      showToast(
-        redemption.already_member
-          ? "Już należysz do tego serwera."
-          : "Dołączono do serwera!",
-        "success"
-      );
-    } catch (error) {
-      console.error("Błąd obsługi zaproszenia:", error);
-      showToast("Nie udało się użyć zaproszenia. Spróbuj ponownie.", "error");
-      window.history.replaceState({}, "", "/");
-      setPendingInviteCode("");
-    }
-  }
-
-  joinServerByInvite();
-}, [pendingInviteCode, session?.user?.id]);
 
 
   useEffect(() => localStorage.setItem("precord_friends", JSON.stringify(friends)), [friends]);
@@ -3271,6 +3230,61 @@ async function respondToServerInvite(invitation, accept) {
   }
 
   setServerInvitePromptOpen(pendingServerInvites.length > 1);
+}
+
+async function joinServerFromInviteLink() {
+  if (!pendingInviteCode || !session?.user?.id || joiningInviteLink) return;
+
+  setJoiningInviteLink(true);
+  try {
+    const { data: redemption, error } = await supabase.rpc(
+      "redeem_server_invite",
+      { p_code: pendingInviteCode }
+    );
+
+    if (error || !redemption?.server_id) {
+      console.error("Błąd używania zaproszenia:", error);
+      showToast(error?.message || "Nie znaleziono takiego zaproszenia.", "error");
+      return;
+    }
+
+    serverToOpenAfterReloadRef.current = redemption.server_id;
+    setActiveNavigation("precord");
+    setServerReloadVersion((version) => version + 1);
+
+    const linkedDelivery = pendingServerInvites.find(
+      (invitation) => invitation.invite_code === pendingInviteCode
+    );
+    if (linkedDelivery) {
+      const { error: deliveryError } = await supabase.rpc(
+        "respond_to_server_invite",
+        { p_delivery_id: linkedDelivery.id, p_accept: true }
+      );
+      if (deliveryError) {
+        console.error("Nie udało się zamknąć powiązanego zaproszenia:", deliveryError);
+      } else {
+        setPendingServerInvites((previous) =>
+          previous.filter((invitation) => invitation.id !== linkedDelivery.id)
+        );
+        setServerInvitePromptOpen(pendingServerInvites.length > 1);
+      }
+    }
+
+    window.history.replaceState({}, "", "/");
+    setPendingInviteCode("");
+
+    showToast(
+      redemption.already_member
+        ? "Już należysz do tego serwera."
+        : "Dołączono do serwera!",
+      "success"
+    );
+  } catch (error) {
+    console.error("Błąd obsługi zaproszenia:", error);
+    showToast("Nie udało się użyć zaproszenia. Spróbuj ponownie.", "error");
+  } finally {
+    setJoiningInviteLink(false);
+  }
 }
 
 
@@ -6902,7 +6916,20 @@ localStorage.setItem("precord_avatar", newAvatar || "");
                 key={friend.userId}
                 style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexShrink: 0 }}
               >
-                <span style={{ color: "#ccc", fontSize: 13 }}>{friend.name}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 9, flex: 1, minWidth: 0 }}>
+                  {friend.avatar ? (
+                    <img
+                      src={friend.avatar}
+                      alt=""
+                      style={{ width: 32, height: 32, flex: "0 0 32px", borderRadius: "50%", objectFit: "cover" }}
+                    />
+                  ) : (
+                    <span style={{ width: 32, height: 32, flex: "0 0 32px", borderRadius: "50%", display: "grid", placeItems: "center", background: "#343434", color: "#ffad46", fontSize: 13, fontWeight: 700 }}>
+                      {friend.name.charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  <span style={{ color: "#ccc", fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{friend.name}</span>
+                </div>
                 <button
                   type="button"
                   disabled={isSending || wasSent}
@@ -6933,7 +6960,51 @@ localStorage.setItem("precord_avatar", newAvatar || "");
   </div>
 )}
 
-{serverInvitePromptOpen && pendingServerInvites[0] && (
+{pendingInviteCode && session?.user?.id && (
+  <div
+    className="modal-overlay"
+    onClick={() => {
+      window.history.replaceState({}, "", "/");
+      setPendingInviteCode("");
+    }}
+  >
+    <div
+      className="edit-profile-modal"
+      onClick={(event) => event.stopPropagation()}
+      style={{ width: "min(430px, calc(100vw - 32px))", textAlign: "center", position: "relative" }}
+    >
+      <div style={{ width: 58, height: 58, margin: "4px auto 16px", borderRadius: 18, display: "grid", placeItems: "center", background: "rgba(255, 173, 70, 0.12)", color: "#ffad46" }}>
+        <Users size={29} />
+      </div>
+      <h2>Zaproszenie do serwera</h2>
+      <p style={{ color: "#aaa", lineHeight: 1.55, marginTop: 10 }}>
+        Otrzymano zaproszenie do serwera. Dołączysz teraz?
+      </p>
+      <div className="modal-actions" style={{ justifyContent: "center", marginTop: 22 }}>
+        <button
+          type="button"
+          disabled={joiningInviteLink}
+          onClick={() => {
+            window.history.replaceState({}, "", "/");
+            setPendingInviteCode("");
+          }}
+        >
+          Anuluj
+        </button>
+        <button
+          type="button"
+          disabled={joiningInviteLink}
+          className="save-profile-button"
+          onClick={joinServerFromInviteLink}
+        >
+          {joiningInviteLink ? "Dołączanie…" : "Dołącz do serwera"}
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+{serverInvitePromptOpen && pendingServerInvites[0] && !pendingInviteCode && (
   <div
     className="modal-overlay"
     onClick={() => setServerInvitePromptOpen(false)}
@@ -8032,7 +8103,16 @@ localStorage.setItem("precord_avatar", newAvatar || "");
                           key={friend.userId}
                           style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexShrink: 0 }}
                         >
-                          <span style={{ color: "#ccc", fontSize: 13 }}>{friend.name}</span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 9, flex: 1, minWidth: 0 }}>
+                            {friend.avatar ? (
+                              <img src={friend.avatar} alt="" style={{ width: 32, height: 32, flex: "0 0 32px", borderRadius: "50%", objectFit: "cover" }} />
+                            ) : (
+                              <span style={{ width: 32, height: 32, flex: "0 0 32px", borderRadius: "50%", display: "grid", placeItems: "center", background: "#343434", color: "#ffad46", fontSize: 13, fontWeight: 700 }}>
+                                {friend.name.charAt(0).toUpperCase()}
+                              </span>
+                            )}
+                            <span style={{ color: "#ccc", fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{friend.name}</span>
+                          </div>
                           <button
                             type="button"
                             disabled={isSending}
