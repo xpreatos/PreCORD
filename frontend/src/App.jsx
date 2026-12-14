@@ -123,6 +123,8 @@ function createId() {
 
 export default function App() {
   const [session, setSession] = useState(null);
+  const [serverUnreadCounts, setServerUnreadCounts] = useState({});
+  const serverUnreadStorageUserRef = useRef("");
   const [onlineUserIds, setOnlineUserIds] = useState([]);
 const [authLoading, setAuthLoading] = useState(true);
 const [profileLoaded, setProfileLoaded] = useState(false);
@@ -730,10 +732,14 @@ memberRoles: memberRolesByServer[item.id] || {},
   );
   const activeNavigationRef = useRef(activeNavigation);
   activeNavigationRef.current = activeNavigation;
+  const activeServerIdRef = useRef(activeServerId);
+  activeServerIdRef.current = activeServerId;
 
   const activeDatabaseChannel = databaseChannels.find(
     (channel) => channel.name === activeChannel
   );
+  const activeDatabaseChannelIdRef = useRef(activeDatabaseChannel?.id || "");
+  activeDatabaseChannelIdRef.current = activeDatabaseChannel?.id || "";
   
 useEffect(() => {
   if (!session?.user?.id || !activeServerId) {
@@ -1985,6 +1991,181 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
   });
 
   const activeDM = dmConversations.find((item) => item.id === activeDmId);
+  const dmConversationsRef = useRef(dmConversations);
+  dmConversationsRef.current = dmConversations;
+
+  function playNotificationSound() {
+    if (!settings.notifications || !settings.sound) return;
+
+    try {
+      const audio = new Audio("/powiadomienieprecord.mp3");
+      audio.volume = 0.55;
+      audio.play().catch(() => {});
+    } catch {
+      // Audio playback can be unavailable until the browser has user input.
+    }
+  }
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) {
+      serverUnreadStorageUserRef.current = "";
+      setServerUnreadCounts({});
+      return;
+    }
+
+    serverUnreadStorageUserRef.current = userId;
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem(`precord_server_unread_${userId}`) || "{}"
+      );
+      setServerUnreadCounts(
+        saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {}
+      );
+    } catch {
+      setServerUnreadCounts({});
+    }
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId || serverUnreadStorageUserRef.current !== userId) return;
+
+    try {
+      localStorage.setItem(
+        `precord_server_unread_${userId}`,
+        JSON.stringify(serverUnreadCounts)
+      );
+    } catch (error) {
+      console.error("Nie udało się zapisać powiadomień serwerów:", error);
+    }
+  }, [serverUnreadCounts, session?.user?.id]);
+
+  const joinedServerIdsKey = servers.map((server) => server.id).sort().join(",");
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId || !joinedServerIdsKey) return;
+
+    const joinedServerIds = new Set(joinedServerIdsKey.split(","));
+    const channel = supabase
+      .channel(`server-notifications-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "server_messages",
+        },
+        (payload) => {
+          const message = payload.new;
+          if (
+            !message?.server_id ||
+            !joinedServerIds.has(message.server_id) ||
+            message.user_id === userId
+          ) {
+            return;
+          }
+
+          const isViewingServer =
+            activeNavigationRef.current !== "dm" &&
+            activeServerIdRef.current === message.server_id;
+          if (isViewingServer) return;
+
+          setServerUnreadCounts((previous) => ({
+            ...previous,
+            [message.server_id]: (previous[message.server_id] || 0) + 1,
+          }));
+          playNotificationSound();
+        }
+      )
+      .subscribe();
+
+    return () => supabase.removeChannel(channel);
+  }, [session?.user?.id, joinedServerIdsKey, settings.notifications, settings.sound]);
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    const channel = supabase
+      .channel(`dm-notifications-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "direct_messages",
+          filter: `receiver_id=eq.${userId}`,
+        },
+        (payload) => {
+          const message = payload.new;
+          if (!message?.sender_id || message.receiver_id !== userId) return;
+
+          const friend = friends.find((item) => item.userId === message.sender_id);
+          if (!friend) return;
+
+          const isOpenConversation =
+            activeNavigationRef.current === "dm" &&
+            activeDmIdRef.current === friend.tag;
+          if (isOpenConversation) return;
+
+          const existingConversation = dmConversationsRef.current.find(
+            (conversation) => conversation.id === friend.tag
+          );
+          const isMuted = Boolean(existingConversation?.muted);
+
+          setDmConversations((previous) => {
+            const existing = previous.find((conversation) => conversation.id === friend.tag);
+            if (existing) {
+              return previous.map((conversation) =>
+                conversation.id === friend.tag
+                  ? {
+                      ...conversation,
+                      unread: true,
+                      unreadCount:
+                        (conversation.unreadCount || (conversation.unread ? 1 : 0)) + 1,
+                      lastActivity: message.created_at,
+                    }
+                  : conversation
+              );
+            }
+
+            return [
+              ...previous,
+              {
+                id: friend.tag,
+                tag: friend.tag,
+                name: friend.name,
+                messages: [],
+                muted: false,
+                unread: true,
+                unreadCount: 1,
+                lastActivity: message.created_at,
+              },
+            ];
+          });
+
+          if (!isMuted) playNotificationSound();
+        }
+      )
+      .subscribe();
+
+    return () => supabase.removeChannel(channel);
+  }, [session?.user?.id, friends, settings.notifications, settings.sound]);
+
+  useEffect(() => {
+    if (activeNavigation === "dm" || !activeServerId || !serverUnreadCounts[activeServerId]) {
+      return;
+    }
+
+    setServerUnreadCounts((previous) => {
+      if (!previous[activeServerId]) return previous;
+      const next = { ...previous };
+      delete next[activeServerId];
+      return next;
+    });
+  }, [activeNavigation, activeServerId, serverUnreadCounts]);
 
   useEffect(() => {
     if (!friends.length && !username) return;

@@ -376,10 +376,17 @@ zależności.
 
 ## 9. Kierunek dalszego rozwoju
 
-Aktualne TODO: 1. Wdrożyć i sprawdzić poprawki Realtime; jeśli INSERT
-nie dociera, zweryfikować publikację i RLS w Supabase. 2. Przetestować
-stronicowanie i wyszukiwanie historii DM. 3. Dokończyć testy blokowania
-użytkowników, w tym potwierdzić istnienie triggera w Supabase. Później
+Aktualne TODO:
+
+1. Dodać widoczne powiadomienia przy serwerach i DM-ach oraz dźwięk
+   powiadomienia. Użytkownik ma przygotowany plik dźwiękowy; sprawdzić,
+   gdzie znajduje się w projekcie.
+2. Jeśli wróci problem z opóźnioną synchronizacją, sprawdzić odbiór
+   zdarzeń Realtime, publikację i RLS w Supabase. Użytkownik potwierdził,
+   że obecnie aplikacja działa.
+
+Użytkownik potwierdził 14.12.2026, że stronicowanie i wyszukiwanie
+historii DM działają oraz że blokowanie użytkowników działa. Później
 kontynuować dopracowywanie WWW; desktop i mobile pozostają planami na
 przyszłość.
 
