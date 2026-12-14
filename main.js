@@ -18,8 +18,16 @@ icon: path.join(__dirname, "precord-icon.ico"),
   win.loadURL("http://localhost:5173");
 }
 }
+app.whenReady().then(() => {
+  app.setAppUserModelId("com.precord.desktop");
+  createWindow();
+});
 
-app.whenReady().then(createWindow);
+
+
+
+
+
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
