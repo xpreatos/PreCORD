@@ -4210,18 +4210,39 @@ async function saveEditedMessage() {
 
 
 async function deleteMessage(messageId) {
-  const messageToDelete = databaseMessages.find(
-    (msg) => String(msg.id) === String(messageId)
-  );
-  const localMessage = (channelMessages[activeChannel] || []).find(
+  if (!messageId) {
+    showToast("Nie udało się ustalić, którą wiadomość usunąć.", "error");
+    return;
+  }
+
+  showToast("Usuwanie wiadomości…");
+
+  let messageToDelete = databaseMessages.find(
     (msg) => String(msg.id) === String(messageId)
   );
 
-  if (!messageToDelete && !localMessage) return;
+  if (!messageToDelete) {
+    const { data, error } = await supabase
+      .from("server_messages")
+      .select("id, user_id, server_id, channel_id")
+      .eq("id", messageId)
+      .maybeSingle();
 
-  const isOwnMessage = messageToDelete
-    ? messageToDelete.user_id === session?.user?.id
-    : localMessage.isOwn;
+    if (error) {
+      console.error("Nie udało się odszukać wiadomości przed usunięciem:", error);
+      showToast("Nie udało się pobrać wiadomości z bazy.", "error");
+      return;
+    }
+    messageToDelete = data;
+  }
+
+  if (!messageToDelete) {
+    console.error("Nie znaleziono wiadomości w bazie ani w pamięci:", messageId);
+    showToast("Nie znaleziono tej wiadomości w bazie. Odśwież kanał i spróbuj ponownie.", "error");
+    return;
+  }
+
+  const isOwnMessage = messageToDelete.user_id === session?.user?.id;
 
   if (!isOwnMessage && !hasServerPermission("manageMessages")) {
     showToast("Nie masz uprawnień do usuwania cudzych wiadomości!", "error");
@@ -4229,7 +4250,7 @@ async function deleteMessage(messageId) {
   }
 
   if (messageToDelete) {
-    const { error } = await supabase.rpc("delete_server_message", {
+    const { data: deletion, error } = await supabase.rpc("delete_server_message", {
       p_message_id: messageToDelete.id,
     });
 
@@ -4241,6 +4262,27 @@ async function deleteMessage(messageId) {
           : "Nie udało się usunąć wiadomości.",
         "error"
       );
+      return;
+    }
+
+    if (String(deletion?.id) !== String(messageToDelete.id)) {
+      console.error("Supabase nie potwierdził usunięcia wiadomości:", deletion);
+      showToast("Baza nie potwierdziła usunięcia wiadomości.", "error");
+      return;
+    }
+
+    const { data: remainingMessage, error: verifyError } = await supabase
+      .from("server_messages")
+      .select("id")
+      .eq("id", messageToDelete.id)
+      .maybeSingle();
+
+    if (verifyError || remainingMessage) {
+      console.error("Wiadomość nadal istnieje w bazie po usunięciu:", {
+        verifyError,
+        remainingMessage,
+      });
+      showToast("Supabase nadal zwraca tę wiadomość. Sprawdź log usuwania.", "error");
       return;
     }
 
