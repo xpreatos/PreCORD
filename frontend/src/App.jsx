@@ -914,6 +914,20 @@ useEffect(() => {
           )
         );
       }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "DELETE",
+        schema: "public",
+        table: "server_messages",
+      },
+      (payload) => {
+        if (cancelled || !payload.old?.id) return;
+        setDatabaseMessages((previous) =>
+          previous.filter((message) => message.id !== payload.old.id)
+        );
+      }
     );
 
   serverTypingChannelRef.current = messagesChannel;
@@ -4195,27 +4209,54 @@ async function saveEditedMessage() {
 }
 
 
-function deleteMessage(messageId) {
-  const messageToDelete = (channelMessages[activeChannel] || []).find(
-    (msg) => msg.id === messageId
+async function deleteMessage(messageId) {
+  const messageToDelete = databaseMessages.find(
+    (msg) => String(msg.id) === String(messageId)
+  );
+  const localMessage = (channelMessages[activeChannel] || []).find(
+    (msg) => String(msg.id) === String(messageId)
   );
 
-  if (!messageToDelete) return;
+  if (!messageToDelete && !localMessage) return;
 
-  if (
-    !messageToDelete.isOwn &&
-    !hasServerPermission("manageMessages")
-  ) {
+  const isOwnMessage = messageToDelete
+    ? messageToDelete.user_id === session?.user?.id
+    : localMessage.isOwn;
+
+  if (!isOwnMessage && !hasServerPermission("manageMessages")) {
     showToast("Nie masz uprawnień do usuwania cudzych wiadomości!", "error");
     return;
+  }
+
+  if (messageToDelete) {
+    const { error } = await supabase.rpc("delete_server_message", {
+      p_message_id: messageToDelete.id,
+    });
+
+    if (error) {
+      console.error("Błąd usuwania wiadomości:", error);
+      showToast(
+        error.code === "42501"
+          ? "Nie masz uprawnień do usuwania tej wiadomości."
+          : "Nie udało się usunąć wiadomości.",
+        "error"
+      );
+      return;
+    }
+
+    setDatabaseMessages((previous) =>
+      previous.filter((msg) => String(msg.id) !== String(messageId))
+    );
   }
 
   setChannelMessages((previous) => ({
     ...previous,
     [activeChannel]: (previous[activeChannel] || []).filter(
-      (msg) => msg.id !== messageId
+      (msg) => String(msg.id) !== String(messageId)
     ),
   }));
+  setReactionPickerOpen((current) => current === messageId ? null : current);
+  showToast("Wiadomość została usunięta.", "success");
 }
 
   function toggleReaction(messageId, emoji) {
