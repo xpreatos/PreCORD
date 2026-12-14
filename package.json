@@ -3,10 +3,12 @@
   "version": "1.0.0",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
-  },
+  "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\""
+},
   "devDependencies": {
-    "electron": "^40.0.0"
+    "concurrently": "^10.1.0",
+    "electron": "^40.0.0",
+    "wait-on": "^9.5.1"
   },
   "allowScripts": {
     "electron@40.10.6": true
