@@ -2757,8 +2757,15 @@ textarea:focus-visible {
 }
 
 .dm-info-name {
-  color: #eee;
+  color: #f5f5f5;
   font-size: 14px;
+}
+
+.dm-info-username {
+  display: block;
+  margin-top: 4px;
+  color: #858585;
+  font-size: 11px;
 }
 
 .dm-info-status {

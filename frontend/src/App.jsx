@@ -5056,7 +5056,7 @@ setStatusMenuOpen(false);
             <h3>INFORMACJE</h3>
             {activeDM ? (
               <>
-                <button type="button" onClick={() => openProfile(activeDMFriend || activeDM)} style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}>
+                <button type="button" onClick={() => openProfile(activeDMFriend || activeDM)} style={{ display: "flex", flexDirection: "column", alignItems: "center", border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}>
               <div className="dm-info-avatar">
   {activeDMFriend?.avatar ? (
     <img
@@ -5070,6 +5070,7 @@ setStatusMenuOpen(false);
   <span className={`status-dot ${activeDMFriend?.status || activeDM.status || "offline"}`} />
 </div>
                   <strong className="dm-info-name">{activeDMFriend?.name || activeDM.name}</strong>
+                  <span className="dm-info-username">{activeDMFriend?.tag || activeDM.tag}</span>
                 </button>
                 <span className="dm-info-status">{statusLabels[activeDMFriend?.status || activeDM.status || "offline"]}</span>
                 <p className="dm-info-description">
@@ -6393,8 +6394,16 @@ const unassignedMembers = onlineMembers.filter((member) => {
             <button type="button" onClick={() => setProfileViewUser(null)} style={{ position: "absolute", top: 14, right: 14, background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}>
               <X size={19} />
             </button>
-            <div style={{ width: 90, height: 90, borderRadius: "50%", margin: "10px auto 14px", background: "#393939", border: "2px solid #ffad46", display: "grid", placeItems: "center", fontSize: 36, fontWeight: 700 }}>
-              {(profileViewUser.name || "?").charAt(0).toUpperCase()}
+            <div style={{ width: 90, height: 90, borderRadius: "50%", margin: "10px auto 14px", background: "#393939", border: "2px solid #ffad46", display: "grid", placeItems: "center", fontSize: 36, fontWeight: 700, overflow: "hidden" }}>
+              {profileViewUser.avatar ? (
+                <img
+                  src={profileViewUser.avatar}
+                  alt={`Avatar użytkownika ${profileViewUser.name || "PreCORD"}`}
+                  style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%", display: "block" }}
+                />
+              ) : (
+                (profileViewUser.name || "?").charAt(0).toUpperCase()
+              )}
             </div>
             <h2 style={{ marginBottom: 5 }}>{profileViewUser.name}</h2>
             <p style={{ color: "#ffad46", margin: "0 0 10px" }}>{profileViewUser.tag || "Brak identyfikatora"}</p>
