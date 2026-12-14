@@ -784,7 +784,6 @@ useEffect(() => {
   }
 
   async function loadMessages() {
-    const loadStartedAt = Date.now();
     const { data, error } = await supabase
       .from("server_messages")
       .select("*")
@@ -1518,6 +1517,7 @@ return () => {
 }
 
   async function loadMessages() {
+    const loadStartedAt = Date.now();
     const { data, error } = await supabase
       .from("direct_messages")
       .select("*")
