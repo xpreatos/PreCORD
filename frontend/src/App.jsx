@@ -1847,6 +1847,7 @@ useEffect(() => {
   const [generatedInvite, setGeneratedInvite] = useState("");
   const [serverInviteFriendPicker, setServerInviteFriendPicker] = useState("");
   const [sendingServerInviteTo, setSendingServerInviteTo] = useState("");
+  const [sentServerInviteTo, setSentServerInviteTo] = useState([]);
   const [pendingServerInvites, setPendingServerInvites] = useState([]);
   const [serverInvitePromptOpen, setServerInvitePromptOpen] = useState(false);
   const [respondingServerInviteId, setRespondingServerInviteId] = useState("");
@@ -3205,7 +3206,26 @@ async function sendServerInviteToFriend(invite, friend) {
     return;
   }
 
-  showToast(`Wysłano zaproszenie do: ${friend.name}.`, "success");
+  const inviteLink = `${window.location.origin}/invite/${invite.code}`;
+  const { error: messageError } = await supabase.from("direct_messages").insert({
+    sender_id: session.user.id,
+    receiver_id: friend.userId,
+    text: `Zapraszam Cię do serwera ${activeServer.name}!\n${inviteLink}`,
+    attachment: null,
+    reply_to: null,
+  });
+
+  if (messageError) {
+    console.error("Zaproszenie zapisano, ale nie udało się wysłać linku w DM:", messageError);
+    showToast("Zaproszenie wysłano, ale link nie dotarł w wiadomości prywatnej.", "error");
+  } else {
+    showToast(`Wysłano link zaproszenia do: ${friend.name}.`, "success");
+  }
+
+  setSentServerInviteTo((previous) => {
+    const sentKey = `${invite.code}:${friend.userId}`;
+    return previous.includes(sentKey) ? previous : [...previous, sentKey];
+  });
 }
 
 
@@ -3957,6 +3977,24 @@ function renderMessageWithEmojis(text, serverId) {
           margin: "0 2px",
         }}
       />
+    );
+  });
+}
+
+function renderDMTextWithLinks(text) {
+  return String(text || "").split(/(https?:\/\/[^\s]+)/gi).map((part, index) => {
+    if (!/^https?:\/\//i.test(part)) return part;
+
+    return (
+      <a
+        key={`dm-link-${index}`}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: "#ffbd70", overflowWrap: "anywhere" }}
+      >
+        {part}
+      </a>
     );
   });
 }
@@ -5034,7 +5072,7 @@ setStatusMenuOpen(false);
   </div>
 )}
                         {msg.text && (
-                          <p>{renderMessageWithEmojis(msg.text, activeServerId)}</p>
+                          <p>{renderDMTextWithLinks(msg.text)}</p>
                         )}
                       </div>
                     </div>
@@ -6831,6 +6869,60 @@ localStorage.setItem("precord_avatar", newAvatar || "");
       <p style={{ fontSize: 12, color: "#888", marginTop: 14 }}>
         Kod zaproszenia: {generatedInvite}
       </p>
+
+      <label style={{ display: "block", marginTop: 20 }}>WYŚLIJ ZNAJOMYM</label>
+      <p style={{ margin: "6px 0 10px", color: "#999", fontSize: 12 }}>
+        Wybierz osoby, które mają dostać zaproszenie z przyciskiem „Dołącz”.
+      </p>
+      {friendsAvailableForServerInvite.length === 0 ? (
+        <div style={{ color: "#888", fontSize: 12, padding: "10px 0" }}>
+          {friends.length === 0
+            ? "Nie masz jeszcze znajomych, których możesz zaprosić."
+            : "Zablokowani znajomi nie mogą otrzymać zaproszenia."}
+        </div>
+      ) : (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            maxHeight: 220,
+            overflowY: "auto",
+            overscrollBehavior: "contain",
+            paddingRight: 4,
+          }}
+        >
+          {friendsAvailableForServerInvite.map((friend) => {
+            const sendKey = `${generatedInvite}:${friend.userId}`;
+            const isSending = sendingServerInviteTo === sendKey;
+            const wasSent = sentServerInviteTo.includes(sendKey);
+
+            return (
+              <div
+                key={friend.userId}
+                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexShrink: 0 }}
+              >
+                <span style={{ color: "#ccc", fontSize: 13 }}>{friend.name}</span>
+                <button
+                  type="button"
+                  disabled={isSending || wasSent}
+                  onClick={() => sendServerInviteToFriend({ code: generatedInvite }, friend)}
+                  style={{
+                    padding: "6px 10px",
+                    border: 0,
+                    borderRadius: 6,
+                    background: wasSent ? "#343434" : isSending ? "#555" : "#ffad46",
+                    color: wasSent ? "#aaa" : "#171717",
+                    cursor: isSending ? "wait" : wasSent ? "default" : "pointer",
+                  }}
+                >
+                  {wasSent ? "Wysłano" : isSending ? "Wysyłanie…" : "Zaproś"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <div className="modal-actions">
         <button onClick={() => setInviteModalOpen(false)}>
