@@ -1963,6 +1963,9 @@ const searchResults = Object.entries(channelMessages)
     const order = { online: 0, away: 1, dnd: 2, invisible: 3, offline: 4 };
     return (order[a.status || "offline"] ?? 4) - (order[b.status || "offline"] ?? 4);
   });
+  const friendsAvailableForServerInvite = friends.filter(
+    (friend) => !blockedUsers.includes(friend.tag)
+  );
 
   const filteredConversations = dmConversations.filter((conversation) => {
     const query = dmSearchQuery.trim().toLowerCase();
@@ -3168,6 +3171,11 @@ async function createServerInvite() {
 
 async function sendServerInviteToFriend(invite, friend) {
   if (!activeServer || !friend?.userId || !invite?.code) return;
+
+  if (blockedUsers.includes(friend.tag)) {
+    showToast("Nie możesz zaprosić zablokowanego użytkownika.", "error");
+    return;
+  }
 
   if (!hasServerPermission("manageInvites")) {
     showToast("Nie masz uprawnień do wysyłania zaproszeń.", "error");
@@ -7905,9 +7913,11 @@ localStorage.setItem("precord_avatar", newAvatar || "");
                 <div style={{ color: "#ddd", fontSize: 13, marginBottom: 8 }}>
                   Wyślij zaproszenie do znajomego
                 </div>
-                {friends.length === 0 ? (
+                {friendsAvailableForServerInvite.length === 0 ? (
                   <div style={{ color: "#888", fontSize: 12 }}>
-                    Nie masz jeszcze znajomych, których możesz zaprosić.
+                    {friends.length === 0
+                      ? "Nie masz jeszcze znajomych, których możesz zaprosić."
+                      : "Zablokowani znajomi nie mogą otrzymać zaproszenia."}
                   </div>
                 ) : (
                   <div
@@ -7921,7 +7931,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
                       paddingRight: 4,
                     }}
                   >
-                    {friends.map((friend) => {
+                    {friendsAvailableForServerInvite.map((friend) => {
                       const sendKey = `${invite.code}:${friend.userId}`;
                       const isSending = sendingServerInviteTo === sendKey;
 
