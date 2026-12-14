@@ -38,6 +38,7 @@
     "electron@40.10.6": true
   },
   "dependencies": {
+    "electron-log": "^5.4.4",
     "electron-updater": "^6.8.11"
   }
 }
