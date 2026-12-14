@@ -73,6 +73,28 @@ function loadDMConversations() {
     }));
 }
 
+function loadDeletedDMMessageIds(userId) {
+  if (!userId) return new Set();
+  return new Set(
+    loadStoredArray(`precord_deleted_dm_messages_${userId}`).map(String)
+  );
+}
+
+function rememberDeletedDMMessageId(userId, messageId) {
+  if (!userId || !messageId) return;
+
+  const key = `precord_deleted_dm_messages_${userId}`;
+  const nextIds = [...loadDeletedDMMessageIds(userId)];
+  const normalizedId = String(messageId);
+  if (nextIds.includes(normalizedId)) return;
+
+  try {
+    localStorage.setItem(key, JSON.stringify([...nextIds, normalizedId].slice(-500)));
+  } catch (error) {
+    console.error("Nie udało się zapisać lokalnego znacznika usunięcia DM:", error);
+  }
+}
+
 function formatLastSeen(value) {
   if (!value) return "Brak informacji o aktywności";
 
@@ -762,6 +784,7 @@ useEffect(() => {
   }
 
   async function loadMessages() {
+    const loadStartedAt = Date.now();
     const { data, error } = await supabase
       .from("server_messages")
       .select("*")
@@ -1511,9 +1534,13 @@ return () => {
 
     if (cancelled) return;
 
+    const deletedMessageIds = loadDeletedDMMessageIds(userId);
     (data || []).forEach((message) => rememberLatestAt(message.created_at));
-    const messages = (data || []).map(mapDM).reverse();
-    const newestLoadedAt = messages[messages.length - 1]?.createdAt;
+    const messages = (data || [])
+      .filter((message) => !deletedMessageIds.has(String(message.id)))
+      .map(mapDM)
+      .reverse();
+    const loadedMessageIds = new Set(messages.map((message) => String(message.id)));
 
     setDmConversations((previous) =>
       previous.map((conversation) =>
@@ -1524,10 +1551,12 @@ return () => {
               messages: [
                 ...messages,
                 ...(conversation.messages || []).filter(
-                  (message) =>
-                  !newestLoadedAt ||
-                  (message.createdAt &&
-                    new Date(message.createdAt) > new Date(newestLoadedAt))
+                  (message) => {
+                    const createdAt = new Date(message.createdAt).getTime();
+                    return !deletedMessageIds.has(String(message.id)) &&
+                      !loadedMessageIds.has(String(message.id)) &&
+                      Number.isFinite(createdAt) && createdAt > loadStartedAt;
+                  }
                 ),
               ].filter(
                 (message, index, allMessages) =>
@@ -1577,7 +1606,9 @@ return () => {
       }
       if (cancelled) return;
 
-      const rows = newestKnownAt ? data || [] : [...(data || [])].reverse();
+      const deletedMessageIds = loadDeletedDMMessageIds(userId);
+      const rows = (newestKnownAt ? data || [] : [...(data || [])].reverse())
+        .filter((message) => !deletedMessageIds.has(String(message.id)));
       rows.forEach((message) => rememberLatestAt(message.created_at));
       if (!rows.length) return;
 
@@ -1632,6 +1663,7 @@ return () => {
       (payload) => {
         if (cancelled) return;
         const message = payload.new;
+        if (loadDeletedDMMessageIds(userId).has(String(message.id))) return;
         rememberLatestAt(message.created_at);
 
         console.log("NOWA WIADOMOŚĆ DM REALTIME:", {
@@ -1663,6 +1695,32 @@ return () => {
               messages: [...(conversation.messages || []), mappedMessage],
             };
           })
+        );
+      }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "DELETE",
+        schema: "public",
+        table: "direct_messages",
+      },
+      (payload) => {
+        const deletedId = payload.old?.id;
+        if (cancelled || !deletedId) return;
+        rememberDeletedDMMessageId(userId, deletedId);
+
+        setDmConversations((previous) =>
+          previous.map((conversation) =>
+            conversation.id === activeDmId
+              ? {
+                  ...conversation,
+                  messages: (conversation.messages || []).filter(
+                    (message) => String(message.id) !== String(deletedId)
+                  ),
+                }
+              : conversation
+          )
         );
       }
     );
@@ -3620,7 +3678,10 @@ async function loadOlderDMMessages() {
     return;
   }
 
-  const olderMessages = (data || []).map((message) => {
+  const deletedMessageIds = loadDeletedDMMessageIds(userId);
+  const olderMessages = (data || [])
+    .filter((message) => !deletedMessageIds.has(String(message.id)))
+    .map((message) => {
     const isOwn = message.sender_id === userId;
 
     return {
@@ -3637,7 +3698,7 @@ async function loadOlderDMMessages() {
       attachment: message.attachment,
       replyTo: message.reply_to,
     };
-  }).reverse();
+    }).reverse();
 
   const isStillActive = activeDmIdRef.current === activeDM.id;
   const messagesArea = isStillActive ? dmMessagesAreaRef.current : null;
@@ -4004,14 +4065,46 @@ async function rejectFriendRequest(requestId) {
     setMessageContextMenu(null);
   }
 
-  function deleteDMMessage(messageId) {
-    if (!activeDmId) return;
+  async function deleteDMMessage(messageId) {
+    if (!activeDmId || !messageId) {
+      showToast("Nie udało się ustalić, którą wiadomość usunąć.", "error");
+      return;
+    }
+
+    const { data: deletion, error } = await supabase.rpc("delete_direct_message", {
+      p_message_id: messageId,
+    });
+
+    if (error) {
+      console.error("Błąd usuwania wiadomości prywatnej:", error);
+      showToast(
+        error.code === "42501"
+          ? "Możesz usuwać tylko własne wiadomości."
+          : "Nie udało się usunąć wiadomości prywatnej.",
+        "error"
+      );
+      return;
+    }
+
+    if (String(deletion?.id) !== String(messageId)) {
+      console.error("Supabase nie potwierdził usunięcia DM:", deletion);
+      showToast("Baza nie potwierdziła usunięcia wiadomości.", "error");
+      return;
+    }
+
+    rememberDeletedDMMessageId(session?.user?.id, messageId);
     setDmConversations((previous) => previous.map((conversation) =>
       conversation.id === activeDmId
-        ? { ...conversation, messages: (conversation.messages || []).filter((item) => item.id !== messageId) }
+        ? {
+            ...conversation,
+            messages: (conversation.messages || []).filter(
+              (item) => String(item.id) !== String(messageId)
+            ),
+          }
         : conversation
     ));
     setMessageContextMenu(null);
+    showToast("Wiadomość została usunięta.", "success");
   }
 
 function renderMessageWithEmojis(text, serverId) {
