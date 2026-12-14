@@ -3,13 +3,31 @@
   "version": "1.0.0",
   "main": "main.js",
   "scripts": {
-  "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\""
+  "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\"",
+  "build": "npm.cmd run build --prefix frontend && electron-builder"
 },
   "devDependencies": {
     "concurrently": "^10.1.0",
     "electron": "^40.0.0",
+    "electron-builder": "^26.18.0",
     "wait-on": "^9.5.1"
   },
+  "build": {
+  "appId": "com.precord.desktop",
+  "productName": "PreCORD",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "main.js",
+    "frontend/dist/**/*",
+    "node_modules/**/*"
+  ],
+  "win": {
+    "target": "nsis",
+    "icon": "frontend/public/precord-icon.ico"
+  }
+},
   "allowScripts": {
     "electron@40.10.6": true
   }

@@ -12,7 +12,11 @@ backgroundColor: "#111111",
 icon: path.join(__dirname, "frontend", "public", "precord-logo.png"),
   });
 
+  if (app.isPackaged) {
+  win.loadFile(path.join(__dirname, "frontend", "dist", "index.html"));
+} else {
   win.loadURL("http://localhost:5173");
+}
 }
 
 app.whenReady().then(createWindow);
