@@ -32,7 +32,7 @@ const statusLabels = {
   online: "Dostępny",
   away: "Zaraz wracam",
   dnd: "Nie przeszkadzać",
-  invisible: "Niewidoczny",
+  invisible: "Offline",
   offline: "Offline",
 };
 
@@ -1898,7 +1898,7 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
     { id: "online", name: "Dostępny", color: "#3ed58b" },
     { id: "away", name: "Zaraz wracam", color: "#e9aa38" },
     { id: "dnd", name: "Nie przeszkadzać", color: "#ff4545" },
-    { id: "invisible", name: "Niewidoczny", color: "#777777" },
+    { id: "invisible", name: "Offline", color: "#777777" },
   ];
 
 const searchResults = Object.entries(channelMessages)
@@ -4628,8 +4628,8 @@ setStatusMenuOpen(false);
   <strong>{conversation.name}</strong>
   <span className="dm-user-status">
     {currentStatus === "offline"
-  ? "Niewidoczny"
-  : statusOptions.find((status) => status.id === currentStatus)?.name || "Niewidoczny"}
+  ? "Offline"
+  : statusOptions.find((status) => status.id === currentStatus)?.name || "Offline"}
   </span>
   <span>
     {conversation.muted ? "Wyciszono rozmowę · " : ""}
@@ -5812,7 +5812,7 @@ const unassignedMembers = onlineMembers.filter((member) => {
   if (invisibleMembers.length > 0) {
   groups.push({
     id: "invisible",
-    name: "NIEWIDOCZNY",
+    name: "OFFLINE",
     color: "#777777",
     members: invisibleMembers,
   });
