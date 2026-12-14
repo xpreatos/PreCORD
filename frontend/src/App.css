@@ -3318,19 +3318,30 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: 9px;
+  flex: 1 1 0;
   min-width: 0;
+}
+
+.dm-friend-item .dm-friend-name {
+  justify-content: flex-start;
 }
 
 .dm-friend-details {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  flex: 1 1 0;
   min-width: 0;
 }
 
 .dm-friend-details strong {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   color: #ddd;
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dm-friend-details small {
@@ -4797,6 +4808,7 @@ textarea:focus-visible {
   width: 44px;
   height: 44px;
   min-width: 44px;
+  flex: 0 0 44px;
   position: relative;
   overflow: hidden;
   border-radius: 50%;

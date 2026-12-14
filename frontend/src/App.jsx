@@ -1894,6 +1894,27 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
 
   const activeDM = dmConversations.find((item) => item.id === activeDmId);
 
+  useEffect(() => {
+    if (!friends.length && !username) return;
+
+    const friendsByTag = new Map(friends.map((friend) => [friend.tag, friend]));
+
+    setDmConversations((previous) => previous.map((conversation) => {
+      const friend = friendsByTag.get(conversation.tag);
+      const currentName = friend?.name || conversation.name;
+      let messagesChanged = false;
+      const messages = (conversation.messages || []).map((message) => {
+        const currentMessageName = message.isOwn ? username : currentName;
+        if (!currentMessageName || message.name === currentMessageName) return message;
+        messagesChanged = true;
+        return { ...message, name: currentMessageName };
+      });
+
+      if (conversation.name === currentName && !messagesChanged) return conversation;
+      return { ...conversation, name: currentName, messages };
+    }));
+  }, [friends, username]);
+
   const statusOptions = [
     { id: "online", name: "Dostępny", color: "#3ed58b" },
     { id: "away", name: "Zaraz wracam", color: "#e9aa38" },
@@ -4616,16 +4637,16 @@ setStatusMenuOpen(false);
   {friend?.avatar ? (
     <img
       src={friend.avatar}
-      alt={conversation.name}
+      alt={friend.name || conversation.name}
       className="dm-avatar-image"
     />
   ) : (
-    conversation.name.charAt(0).toUpperCase()
+    (friend?.name || conversation.name).charAt(0).toUpperCase()
   )}
   <span className={`status-dot ${currentStatus}`} />
 </div>
                     <div className="dm-conversation-info">
-  <strong>{conversation.name}</strong>
+  <strong>{friend?.name || conversation.name}</strong>
   <span className="dm-user-status">
     {currentStatus === "offline"
   ? "Offline"
@@ -4812,24 +4833,24 @@ setStatusMenuOpen(false);
                 <div className="chat-header dm-chat-header">
                   <div className="chat-title">
   <div className="dm-header-avatar">
-    {friends.find((item) => item.tag === activeDM.tag)?.avatar ? (
+    {activeDMFriend?.avatar ? (
       <img
-        src={friends.find((item) => item.tag === activeDM.tag).avatar}
-        alt={activeDM.name}
+        src={activeDMFriend.avatar}
+        alt={activeDMFriend.name || activeDM.name}
         className="dm-header-avatar-image"
       />
     ) : (
-      activeDM.name.charAt(0).toUpperCase()
+      (activeDMFriend?.name || activeDM.name).charAt(0).toUpperCase()
     )}
-    <span className={`status-dot ${friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline"}`} />
+    <span className={`status-dot ${activeDMFriend?.status || activeDM.status || "offline"}`} />
   </div>
   <div className="dm-header-info">
-    <h2>{activeDM.name}</h2>
+    <h2>{activeDMFriend?.name || activeDM.name}</h2>
     <span>
-      {statusLabels[friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline"]}
-      {(friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline") !== "online" &&
-        (friends.find((item) => item.tag === activeDM.tag)?.lastSeen || activeDM.lastSeen)
-        ? ` · ${formatLastSeen(friends.find((item) => item.tag === activeDM.tag)?.lastSeen || activeDM.lastSeen)}`
+      {statusLabels[activeDMFriend?.status || activeDM.status || "offline"]}
+      {(activeDMFriend?.status || activeDM.status || "offline") !== "online" &&
+        (activeDMFriend?.lastSeen || activeDM.lastSeen)
+        ? ` · ${formatLastSeen(activeDMFriend?.lastSeen || activeDM.lastSeen)}`
         : ""}
     </span>
   </div>
@@ -4889,18 +4910,18 @@ setStatusMenuOpen(false);
                   {!dmMessageSearch && (
                     <div className="dm-start-message">
                      <div className="dm-start-avatar">
-  {friends.find((item) => item.tag === activeDM.tag)?.avatar && (
+  {activeDMFriend?.avatar && (
     <img
-      src={friends.find((item) => item.tag === activeDM.tag).avatar}
-      alt={activeDM.name}
+      src={activeDMFriend.avatar}
+      alt={activeDMFriend.name || activeDM.name}
     />
   )}
-  {!friends.find((item) => item.tag === activeDM.tag)?.avatar && (
-    activeDM.name.charAt(0).toUpperCase()
+  {!activeDMFriend?.avatar && (
+    (activeDMFriend?.name || activeDM.name).charAt(0).toUpperCase()
   )}
 </div>
-                      <h2>{activeDM.name}</h2>
-                      <p>To początek Twojej prywatnej rozmowy z {activeDM.name}.</p>
+                      <h2>{activeDMFriend?.name || activeDM.name}</h2>
+                      <p>To początek Twojej prywatnej rozmowy z {activeDMFriend?.name || activeDM.name}.</p>
                       {activeDM.tag && <span>{activeDM.tag}</span>}
                     </div>
                   )}
@@ -4930,12 +4951,12 @@ setStatusMenuOpen(false);
       }}
     />
   ) : (
-    msg.name.charAt(0).toUpperCase()
+    (msg.isOwn ? username : activeDMFriend?.name || msg.name).charAt(0).toUpperCase()
   )}
 </div>
                       <div className="message-content">
                         <div className="message-meta">
-                          <strong>{msg.name}</strong>
+                          <strong>{msg.isOwn ? username : activeDMFriend?.name || msg.name}</strong>
                           <span>{msg.time}</span>
                         </div>
                         {msg.replyTo && (
@@ -5035,24 +5056,24 @@ setStatusMenuOpen(false);
             <h3>INFORMACJE</h3>
             {activeDM ? (
               <>
-                <button type="button" onClick={() => openProfile(friends.find((item) => item.tag === activeDM.tag) || activeDM)} style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}>
+                <button type="button" onClick={() => openProfile(activeDMFriend || activeDM)} style={{ border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}>
               <div className="dm-info-avatar">
-  {friends.find((item) => item.tag === activeDM.tag)?.avatar ? (
+  {activeDMFriend?.avatar ? (
     <img
-      src={friends.find((item) => item.tag === activeDM.tag).avatar}
-      alt={activeDM.name}
+      src={activeDMFriend.avatar}
+      alt={activeDMFriend.name || activeDM.name}
       className="dm-info-avatar-image"
     />
   ) : (
-    activeDM.name.charAt(0).toUpperCase()
+    (activeDMFriend?.name || activeDM.name).charAt(0).toUpperCase()
   )}
-  <span className={`status-dot ${friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline"}`} />
+  <span className={`status-dot ${activeDMFriend?.status || activeDM.status || "offline"}`} />
 </div>
-                  <strong className="dm-info-name">{activeDM.name}</strong>
+                  <strong className="dm-info-name">{activeDMFriend?.name || activeDM.name}</strong>
                 </button>
-                <span className="dm-info-status">{statusLabels[friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline"]}</span>
+                <span className="dm-info-status">{statusLabels[activeDMFriend?.status || activeDM.status || "offline"]}</span>
                 <p className="dm-info-description">
-                  {(friends.find((item) => item.tag === activeDM.tag)?.status || activeDM.status || "offline") === "online"
+                  {(activeDMFriend?.status || activeDM.status || "offline") === "online"
   ? "Aktywny/a teraz"
   : formatLastSeen(activeDM.lastSeen)}
                 </p>
