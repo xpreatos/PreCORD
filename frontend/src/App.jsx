@@ -188,7 +188,7 @@ useEffect(() => {
           id: request.id,
           userId: request.sender_id,
           tag: profile ? `@${profile.username}` : "@nieznany",
-          name: profile?.display_name || profile?.username || "Nieznany użytkownik",
+          name: profile?.display_name || (profile?.username ? `@${profile.username}` : "Nieznany użytkownik"),
           avatar: profile?.avatar_url || "",
           status: profile?.status || "offline",
         };
@@ -1160,7 +1160,7 @@ useEffect(() => {
 }
 
     setUniqueUsername(data.username || "olek");
-    setUsername(data.display_name || "Nowy użytkownik");
+    setUsername(data.display_name || (data.username ? `@${data.username}` : "Nowy użytkownik"));
     setProfileDescription(data.description || "");
     setAvatar(data.avatar_url || "");
     setUserStatus(data.status || "online");
@@ -1187,7 +1187,7 @@ useEffect(() => {
     setDatabaseMembers(
       (data || []).map((profile) => ({
         id: profile.id,
-        name: profile.display_name || "Nowy użytkownik",
+        name: profile.display_name || (profile.username ? `@${profile.username}` : "Nowy użytkownik"),
         uniqueUsername: profile.username || "",
         avatar: profile.avatar_url || "",
         status: profile.status || "offline",
@@ -1218,7 +1218,7 @@ useEffect(() => {
         console.log("ZMIANA PROFILU REALTIME:", profile.id);
         const updatedMember = {
           id: profile.id,
-          name: profile.display_name || "Nowy użytkownik",
+          name: profile.display_name || (profile.username ? `@${profile.username}` : "Nowy użytkownik"),
           uniqueUsername: profile.username || "",
           avatar: profile.avatar_url || "",
           status: profile.status || "offline",
@@ -1365,7 +1365,7 @@ const serverMembers = [
         id: profile.id,
         userId: profile.id,
         tag: `@${profile.username}`,
-        name: profile.display_name || profile.username,
+        name: profile.display_name || (profile.username ? `@${profile.username}` : "Nieznany użytkownik"),
         avatar: profile.avatar_url || "",
 lastSeen: profile.last_seen || null,
 status: profile.last_seen &&
@@ -1401,7 +1401,7 @@ status:
     ? updatedProfile.status || "online"
     : "offline",
 avatar: updatedProfile.avatar_url || friend.avatar,
-                name: updatedProfile.display_name || updatedProfile.username || friend.name,
+                name: updatedProfile.display_name || (updatedProfile.username ? `@${updatedProfile.username}` : friend.name),
               }
             : friend
         )
@@ -3628,7 +3628,7 @@ async function lookupUser() {
   setUserLookupResult({
     id: profile.id,
     tag: `@${profile.username}`,
-    name: profile.display_name || profile.username,
+    name: profile.display_name || (profile.username ? `@${profile.username}` : "Nieznany użytkownik"),
     avatar: profile.avatar_url || "",
     status: profile.status || "offline",
     state: "Znaleziono użytkownika",
@@ -6779,7 +6779,12 @@ localStorage.setItem("precord_avatar", newAvatar || "");
       </div>
       <h2>Zaproszenie do serwera</h2>
       <p style={{ color: "#aaa", lineHeight: 1.55, marginTop: 10 }}>
-        <strong style={{ color: "#eee" }}>{pendingServerInvites[0].sender_name}</strong>
+        <strong style={{ color: "#eee" }}>
+          {pendingServerInvites[0].sender_username &&
+          pendingServerInvites[0].sender_name === pendingServerInvites[0].sender_username
+            ? `@${pendingServerInvites[0].sender_username}`
+            : pendingServerInvites[0].sender_name}
+        </strong>
         {" zaprasza Cię do serwera "}
         <strong style={{ color: "#ffbd69" }}>{pendingServerInvites[0].server_name}</strong>
         . Dołączyć?
