@@ -7,6 +7,7 @@ import {
 import "./App.css";
 import { MailCheck } from "lucide-react";
 import { supabase } from "./supabase";
+const DEFAULT_LOGO = `${import.meta.env.BASE_URL}precord-logo.png`;
 supabase.auth.getSession().then(({ error }) => {
   if (error) {
     console.error("Błąd połączenia z Supabase:", error);
@@ -1936,10 +1937,10 @@ useEffect(() => {
   const [joiningInviteLink, setJoiningInviteLink] = useState(false);
   const [newServerName, setNewServerName] = useState("");
   const [newServerDescription, setNewServerDescription] = useState("");
-  const [newServerIcon, setNewServerIcon] = useState("/precord-logo.png");
+  const [newServerIcon, setNewServerIcon] = useState(DEFAULT_LOGO);
   const [editingServerName, setEditingServerName] = useState("");
   const [editingServerDescription, setEditingServerDescription] = useState("");
-  const [editingServerIcon, setEditingServerIcon] = useState("/precord-logo.png");
+  const [editingServerIcon, setEditingServerIcon] = useState(DEFAULT_LOGO);
   const [activeServerSettingsTab, setActiveServerSettingsTab] = useState("general");
   const [serverEmojis, setServerEmojis] = useState(() => {
   try {
@@ -3604,7 +3605,7 @@ function renderServerInviteCard(invite) {
     }
     setEditingServerName(activeServer.name || "");
     setEditingServerDescription(activeServer.description || "");
-    setEditingServerIcon(activeServer.icon || "/precord-logo.png");
+    setEditingServerIcon(activeServer.icon || DEFAULT_LOGO);
     setServerSettingsOpen(true);
   } 
 
@@ -4761,7 +4762,7 @@ if (!session) {
     <div className="auth-screen">
       <div className="auth-card">
         <div className="auth-brand">
-          <img src="/precord-logo.png" alt="Logo PreCORD" />
+          <img src={DEFAULT_LOGO} alt="Logo PreCORD" />
           <div className="auth-brand-copy">
             <strong>PreCORD</strong>
             <span>Twoje miejsce do rozmów</span>
@@ -4879,7 +4880,7 @@ if (!session) {
 )}
       <header className="topbar">
         <div className="brand">
-          <img className="brand-logo" src="/precord-logo.png" alt="PreCORD" />
+          <img className="brand-logo" src={DEFAULT_LOGO} alt="PreCORD" />
           <span>PreCORD</span>
         </div>
 
@@ -5835,7 +5836,7 @@ setStatusMenuOpen(false);
               <div style={{ minWidth: 0, flex: 1 }}>
                 <h2 style={{ display: "flex", alignItems: "center", gap: 9 }}>
   <img
-    src={activeServer.icon || "/precord-logo.png"}
+    src={activeServer.icon || DEFAULT_LOGO}
     alt="Ikona serwera"
     style={{
       width: 28,
@@ -7177,7 +7178,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
 
 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, margin: "12px 0 18px" }}>
   <img
-    src={newServerIcon || "/precord-logo.png"}
+    src={newServerIcon || DEFAULT_LOGO}
     alt="Podgląd ikony serwera"
     style={{
       width: 90,
@@ -7682,7 +7683,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
 
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, margin: "20px 0" }}>
               <img
-                src={editingServerIcon || "/precord-logo.png"}
+                src={editingServerIcon || DEFAULT_LOGO}
                 alt="Podgląd ikony serwera"
                 style={{
                   width: 100,
@@ -8832,7 +8833,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
       }}
     >
       <img
-        src={server.icon || "/precord-logo.png"}
+        src={server.icon || DEFAULT_LOGO}
         alt={server.name}
         style={{
           width: "100%",
@@ -8855,7 +8856,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
     onClick={() => {
       setNewServerName("");
       setNewServerDescription("");
-      setNewServerIcon("/precord-logo.png");
+      setNewServerIcon(DEFAULT_LOGO);
       setCreateServerOpen(true);
     }}
   >
