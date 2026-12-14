@@ -4,7 +4,8 @@
   "main": "main.js",
   "scripts": {
     "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\"",
-    "build": "npm.cmd run build --prefix frontend && electron-builder"
+    "build": "npm.cmd run build --prefix frontend && electron-builder",
+    "release": "npm.cmd run build --prefix frontend && electron-builder --publish always"
   },
   "devDependencies": {
     "concurrently": "^10.1.0",
