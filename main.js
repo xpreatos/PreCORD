@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu } = require("electron");
+const { app, BrowserWindow, Tray, Menu, ipcMain } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const { autoUpdater } = require("electron-updater");
@@ -17,6 +17,33 @@ let startupTimer = null;
 let updateCheckTimer = null;
 let updateInProgress = false;
 let updateDownloaded = false;
+
+ipcMain.on("precord:minimize", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.minimize();
+  }
+});
+
+ipcMain.on("precord:maximize", () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+
+  if (mainWindow.isFullScreen()) {
+    mainWindow.setFullScreen(false);
+    mainWindow.maximize();
+  } else if (mainWindow.isMaximized()) {
+    mainWindow.unmaximize();
+  } else {
+    mainWindow.maximize();
+  }
+});
+
+ipcMain.on("precord:close", () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+  }
+});
+
+
 
 autoUpdater.logger = log;
 log.transports.file.level = "info";
@@ -49,13 +76,17 @@ function showSplash(title, progress = null) {
   const logoPath = path.join(__dirname, "precord-logo.png");
   const logo = `data:image/png;base64,${fs.readFileSync(logoPath).toString("base64")}`;
 
+  const isDownloading = progress !== null;
+
   const html = `
     <!DOCTYPE html>
     <html lang="pl">
     <head>
       <meta charset="UTF-8">
       <style>
-        * { box-sizing: border-box; }
+        * {
+          box-sizing: border-box;
+        }
 
         body {
           margin: 0;
@@ -70,116 +101,96 @@ function showSplash(title, progress = null) {
         }
 
         .container {
+          width: 100%;
           display: flex;
           flex-direction: column;
           align-items: center;
+          padding: 35px;
         }
 
-.logo-container {
-  width: 145px;
-  height: 145px;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(
-    from 0deg,
-    #ff4545,
-    #ffad46,
-    #ffe45c,
-    #ff4545
-  );
-  animation: rotate 2s linear infinite;
-
-  -webkit-mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - 5px),
-    #000 calc(100% - 4px)
-  );
-}
-
-.ring::before {
-  content: "";
-  position: absolute;
-  inset: -8px;
-  border-radius: 50%;
-  background: inherit;
-  filter: blur(12px);
-  opacity: 1;
-  z-index: -1;
-}
-
         .logo {
-          width: 145px;
-          height: 145px;
+          width: 100px;
+          height: 100px;
           object-fit: contain;
-          border-radius: 50%;
-          z-index: 2;
-          transform: translateY(3px);
+          margin-bottom: 25px;
+        }
+
+        .brand {
+          font-size: 21px;
+          font-weight: 700;
+          letter-spacing: 1px;
+          margin-bottom: 35px;
         }
 
         .title {
-          margin-top: 45px;
-          font-size: 19px;
+          font-size: 20px;
           font-weight: 600;
-          letter-spacing: 1px;
+          margin-bottom: 12px;
+          text-align: center;
         }
 
         .subtitle {
-          margin-top: 10px;
-          font-size: 12px;
+          font-size: 13px;
           color: #888;
+          text-align: center;
         }
 
         .progress-container {
-          width: 230px;
-          height: 4px;
+          width: 280px;
+          height: 5px;
           background: #292929;
           border-radius: 10px;
-          margin-top: 22px;
+          margin-top: 25px;
           overflow: hidden;
         }
 
         .progress {
           height: 100%;
-          width: ${progress === null ? 35 : progress}%;
+          width: ${progress === null ? 0 : progress}%;
           background: linear-gradient(90deg, #ff4545, #ffad46);
           border-radius: 10px;
           transition: width 0.2s ease;
         }
 
-        @keyframes rotate {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
+        .percentage {
+          margin-top: 12px;
+          font-size: 13px;
+          color: #aaa;
+        }
+
+        .footer {
+          position: absolute;
+          bottom: 20px;
+          font-size: 11px;
+          color: #555;
         }
       </style>
     </head>
+
     <body>
       <div class="container">
-        <div class="logo-container">
-          <div class="ring"></div>
-          <img class="logo" src="${logo}">
+        <img class="logo" src="${logo}">
+
+        <div class="brand">PreCORD</div>
+
+        <div class="title">${title}</div>
+
+        <div class="subtitle">
+          ${isDownloading
+            ? "Prosimy nie wyłączać aplikacji."
+            : "Przygotowywanie aplikacji..."}
         </div>
 
-        <div class="title">PreCORD</div>
-        <div class="subtitle">${title}</div>
+        ${isDownloading ? `
+          <div class="progress-container">
+            <div class="progress"></div>
+          </div>
 
-        ${
-          progress !== null
-            ? `
-              <div class="progress-container">
-                <div class="progress"></div>
-              </div>
-            `
-            : ""
-        }
+          <div class="percentage">${progress}%</div>
+        ` : ""}
       </div>
+
+      <div class="footer">PreCORD Desktop</div>
     </body>
     </html>
   `;
@@ -227,12 +238,18 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
-    minWidth: 900,
+        minWidth: 900,
     minHeight: 600,
+    frame: false,
     autoHideMenuBar: true,
     backgroundColor: "#111111",
     icon: path.join(__dirname, "precord-icon.ico"),
     show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
   });
 
   mainWindow.setFullScreen(true);
@@ -334,25 +351,17 @@ autoUpdater.on("update-not-available", () => {
   finishStartup();
 });
 
-autoUpdater.on("download-progress", (progress) => {
-  const percent = Math.round(progress.percent);
-
-  log.info(`Pobieranie aktualizacji: ${percent}%`);
-
-  showSplash(`Pobieranie aktualizacji ${percent}%`, percent);
-});
-
 autoUpdater.on("update-downloaded", (info) => {
   log.info("Aktualizacja pobrana:", info.version);
 
   updateDownloaded = true;
 
-  showSplash("Aktualizacja pobrana. Instalowanie...");
+  showSplash("Instalowanie aktualizacji...");
 
   isQuitting = true;
 
   setTimeout(() => {
-    autoUpdater.quitAndInstall(false, true);
+    autoUpdater.quitAndInstall(true, true);
   }, 2000);
 });
 

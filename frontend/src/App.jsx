@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import {
   Settings, Copy, Plus, Hash, Send, Bell, Users, MessageCircle,
   Pencil, Trash2, Search, Smile, X, UserPlus, Clock, Check,
-  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,FolderInput,Folder
+  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,FolderInput,Folder, Mic, MicOff, Headphones, PhoneOff, Phone,
 } from "lucide-react";
 import "./App.css";
 import { MailCheck } from "lucide-react";
@@ -150,6 +150,567 @@ function createId() {
   return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onParticipantsChange, onLeave }) {
+  const [joined, setJoined] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+  const [participants, setParticipants] = useState([]);
+  const [remoteStreams, setRemoteStreams] = useState({});
+  const [voiceError, setVoiceError] = useState("");
+  const peersRef = useRef({});
+  const channelRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const audioRefs = useRef({});
+
+  useEffect(() => {
+    if (!userId || !serverId || !channelName) return;
+    let cancelled = false;
+    const room = `precord-voice-${serverId}-${encodeURIComponent(channelName)}`;
+    const peerConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+    const sendSignal = (payload) => {
+      if (channelRef.current) {
+        channelRef.current.send({ type: "broadcast", event: "voice-signal", payload: { ...payload, from: userId } });
+      }
+    };
+
+    const createPeer = (peerId) => {
+      if (peersRef.current[peerId]) return peersRef.current[peerId];
+      const peer = new RTCPeerConnection(peerConfig);
+      peersRef.current[peerId] = peer;
+      (localStreamRef.current?.getTracks() || []).forEach((track) => peer.addTrack(track, localStreamRef.current));
+      peer.onicecandidate = (event) => {
+        if (event.candidate) sendSignal({ to: peerId, kind: "candidate", candidate: event.candidate });
+      };
+      peer.ontrack = (event) => {
+        const stream = event.streams?.[0];
+        if (stream) setRemoteStreams((previous) => ({ ...previous, [peerId]: stream }));
+      };
+      peer.onconnectionstatechange = () => {
+        if (["failed", "closed", "disconnected"].includes(peer.connectionState)) {
+          setRemoteStreams((previous) => {
+            const next = { ...previous };
+            delete next[peerId];
+            return next;
+          });
+          if (peer.connectionState !== "disconnected") {
+            peer.close();
+            delete peersRef.current[peerId];
+          }
+        }
+      };
+      return peer;
+    };
+
+    const updateParticipants = () => {
+      const state = channelRef.current?.presenceState?.() || {};
+      const list = Object.entries(state).flatMap(([key, entries]) => {
+        const entry = entries?.[0] || {};
+        return [{ id: entry.user_id || key, name: entry.name || "Użytkownik", avatar: entry.avatar || "" }];
+      });
+      setParticipants(list);
+    };
+
+    const channel = supabase.channel(room, {
+      config: { broadcast: { self: false }, presence: { key: userId } },
+    });
+    channelRef.current = channel;
+
+    channel
+      .on("presence", { event: "sync" }, () => {
+        updateParticipants();
+        const state = channel.presenceState();
+        Object.entries(state).forEach(([key, entries]) => {
+          const peerId = entries?.[0]?.user_id || key;
+          if (peerId !== userId && String(userId).localeCompare(String(peerId)) < 0 && !peersRef.current[peerId]) {
+            const peer = createPeer(peerId);
+            peer.createOffer().then((offer) => peer.setLocalDescription(offer)).then(() => {
+              sendSignal({ to: peerId, kind: "offer", description: peer.localDescription });
+            }).catch((error) => console.error("Voice offer error:", error));
+          }
+        });
+      })
+      .on("presence", { event: "join" }, updateParticipants)
+      .on("presence", { event: "leave" }, (event) => {
+        updateParticipants();
+        const peerId = event.key;
+        peersRef.current[peerId]?.close();
+        delete peersRef.current[peerId];
+        setRemoteStreams((previous) => {
+          const next = { ...previous };
+          delete next[peerId];
+          return next;
+        });
+      })
+      .on("broadcast", { event: "voice-signal" }, async ({ payload }) => {
+        if (!payload || payload.to !== userId || !payload.from) return;
+        try {
+          const peer = createPeer(payload.from);
+          if (payload.kind === "offer") {
+            await peer.setRemoteDescription(new RTCSessionDescription(payload.description));
+            const answer = await peer.createAnswer();
+            await peer.setLocalDescription(answer);
+            sendSignal({ to: payload.from, kind: "answer", description: peer.localDescription });
+          } else if (payload.kind === "answer") {
+            if (peer.signalingState === "have-local-offer") {
+              await peer.setRemoteDescription(new RTCSessionDescription(payload.description));
+            }
+          } else if (payload.kind === "candidate" && payload.candidate) {
+            await peer.addIceCandidate(new RTCIceCandidate(payload.candidate));
+          }
+        } catch (error) {
+          console.error("Voice signaling error:", error);
+        }
+      })
+      .subscribe(async (status) => {
+        if (status !== "SUBSCRIBED" || cancelled) return;
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          if (cancelled) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
+          localStreamRef.current = stream;
+          setJoined(true);
+          await channel.track({ user_id: userId, name: userName || "Użytkownik", avatar: userAvatar || "" });
+          updateParticipants();
+        } catch (error) {
+          console.error("Microphone error:", error);
+          setVoiceError(error.name === "NotAllowedError" ? "Zezwól PreCORD na dostęp do mikrofonu." : "Nie udało się uruchomić mikrofonu.");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      Object.values(peersRef.current).forEach((peer) => peer.close());
+      peersRef.current = {};
+      localStreamRef.current?.getTracks().forEach((track) => track.stop());
+      localStreamRef.current = null;
+      supabase.removeChannel(channel);
+      onParticipantsChange?.([]);
+    };
+  }, [serverId, channelName, userId, userName, userAvatar, onParticipantsChange]);
+
+  useEffect(() => {
+    onParticipantsChange?.(participants);
+  }, [participants, onParticipantsChange]);
+
+  useEffect(() => {
+    Object.entries(audioRefs.current).forEach(([id, audio]) => {
+      if (audio) {
+        audio.srcObject = remoteStreams[id] || null;
+        audio.muted = deafened;
+        audio.play?.().catch(() => {});
+      }
+    });
+  }, [remoteStreams, deafened]);
+
+  useEffect(() => {
+    (localStreamRef.current?.getAudioTracks() || []).forEach((track) => { track.enabled = !muted; });
+  }, [muted, joined]);
+
+  return (
+    <div className="voice-room-panel">
+      <div className="voice-room-header">
+        <div className="voice-room-title"><Volume2 size={22} /><div><h2>{channelName}</h2><span>{joined ? "Połączono z kanałem głosowym" : "Łączenie z kanałem…"}</span></div></div>
+        <span className="voice-live-indicator">GŁOSOWY</span>
+      </div>
+      {voiceError ? <div className="voice-error">{voiceError}</div> : (
+        <div className="voice-participants">
+          {participants.map((person) => (
+            <div className="voice-participant" key={person.id}>
+              <div className="voice-participant-avatar">
+  {person.avatar ? (
+    <img src={person.avatar} alt={person.name} />
+  ) : (
+    (person.name || "U").charAt(0).toUpperCase()
+  )}
+</div>
+              <strong>{person.name}{person.id === userId ? " (Ty)" : ""}</strong>
+              <span className="voice-speaking-dot" />
+            </div>
+          ))}
+          {participants.length === 0 && <p>Oczekiwanie na uczestników…</p>}
+        </div>
+      )}
+      <div className="voice-controls">
+        <button type="button" className={muted ? "is-active" : ""} title={muted ? "Włącz mikrofon" : "Wycisz mikrofon"} onClick={() => setMuted((value) => !value)}>{muted ? <MicOff size={19} /> : <Mic size={19} />}</button>
+        <button type="button" className={deafened ? "is-active" : ""} title={deafened ? "Włącz dźwięk" : "Wyłącz dźwięk"} onClick={() => setDeafened((value) => !value)}>{deafened ? <VolumeX size={19} /> : <Headphones size={19} />}</button>
+        <button type="button" className="voice-leave-button" title="Rozłącz" onClick={onLeave}><PhoneOff size={19} /> Rozłącz</button>
+      </div>
+      {Object.keys(remoteStreams).map((id) => <audio key={id} autoPlay ref={(node) => { audioRefs.current[id] = node; }} />)}
+    </div>
+  );
+}
+
+function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
+  const [muted, setMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [error, setError] = useState("");
+  const [remoteStream, setRemoteStream] = useState(null);
+
+  const peerRef = useRef(null);
+  const channelRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const audioRef = useRef(null);
+
+  useEffect(() => {
+    if (!call?.callId || !call?.peerId || !userId) return;
+
+    let cancelled = false;
+    let localReady = false;
+    let remoteReady = false;
+    let offerSent = false;
+    let pendingCandidates = [];
+    let readyInterval = null;
+
+    const roomId = [userId, call.peerId].sort().join("-");
+
+    const channel = supabase.channel(
+      `precord-dm-webrtc-${roomId}`,
+      {
+        config: {
+          broadcast: { self: false },
+        },
+      }
+    );
+
+    channelRef.current = channel;
+
+    const sendSignal = async (kind, data = {}) => {
+      if (!channelRef.current || cancelled) return;
+
+      await channelRef.current.send({
+        type: "broadcast",
+        event: "dm-webrtc",
+        payload: {
+          callId: call.callId,
+          from: userId,
+          to: call.peerId,
+          kind,
+          ...data,
+        },
+      });
+    };
+
+    const peer = new RTCPeerConnection({
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+      ],
+    });
+
+    peerRef.current = peer;
+
+    const flushCandidates = async () => {
+      for (const candidate of pendingCandidates) {
+        await peer.addIceCandidate(candidate);
+      }
+
+      pendingCandidates = [];
+    };
+
+    const createOffer = async () => {
+      if (
+        cancelled ||
+        offerSent ||
+        !localReady ||
+        !remoteReady ||
+        call.direction !== "outgoing"
+      ) {
+        return;
+      }
+
+      try {
+        offerSent = true;
+
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+
+        await sendSignal("offer", {
+          description: peer.localDescription,
+        });
+      } catch (err) {
+        console.error("DM offer error:", err);
+        setError("Nie udało się rozpocząć połączenia.");
+      }
+    };
+
+    peer.onicecandidate = (event) => {
+      if (event.candidate) {
+        sendSignal("candidate", {
+          candidate: event.candidate,
+        });
+      }
+    };
+
+    peer.ontrack = (event) => {
+      if (event.streams?.[0]) {
+        setRemoteStream(event.streams[0]);
+      }
+    };
+
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === "connected") {
+        setConnected(true);
+      }
+
+      if (
+        ["failed", "closed", "disconnected"].includes(
+          peer.connectionState
+        )
+      ) {
+        setConnected(false);
+      }
+    };
+
+    const handleSignal = async ({ payload }) => {
+      if (
+        !payload ||
+        payload.callId !== call.callId ||
+        payload.to !== userId ||
+        payload.from !== call.peerId
+      ) {
+        return;
+      }
+
+      try {
+        if (payload.kind === "ready") {
+          remoteReady = true;
+          await createOffer();
+        }
+
+        if (payload.kind === "offer") {
+          await peer.setRemoteDescription(
+            new RTCSessionDescription(payload.description)
+          );
+
+          await flushCandidates();
+
+          const answer = await peer.createAnswer();
+
+          await peer.setLocalDescription(answer);
+
+          await sendSignal("answer", {
+            description: peer.localDescription,
+          });
+        }
+
+        if (payload.kind === "answer") {
+          if (peer.signalingState === "have-local-offer") {
+            await peer.setRemoteDescription(
+              new RTCSessionDescription(payload.description)
+            );
+
+            await flushCandidates();
+          }
+        }
+
+        if (payload.kind === "candidate" && payload.candidate) {
+          const candidate = new RTCIceCandidate(
+            payload.candidate
+          );
+
+          if (peer.remoteDescription) {
+            await peer.addIceCandidate(candidate);
+          } else {
+            pendingCandidates.push(candidate);
+          }
+        }
+      } catch (err) {
+        console.error("DM WebRTC error:", err);
+        setError("Problem z połączeniem głosowym.");
+      }
+    };
+
+    const start = async () => {
+      try {
+        await new Promise((resolve, reject) => {
+          channel
+            .on(
+              "broadcast",
+              { event: "dm-webrtc" },
+              handleSignal
+            )
+            .subscribe((status) => {
+              if (status === "SUBSCRIBED") {
+                resolve();
+              }
+
+              if (
+                status === "CHANNEL_ERROR" ||
+                status === "TIMED_OUT"
+              ) {
+                reject(
+                  new Error("Nie udało się połączyć z kanałem rozmowy.")
+                );
+              }
+            });
+        });
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: false,
+        });
+
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        localStreamRef.current = stream;
+
+        stream.getTracks().forEach((track) => {
+          peer.addTrack(track, stream);
+        });
+
+        localReady = true;
+
+        await sendSignal("ready");
+
+        readyInterval = setInterval(() => {
+          if (!cancelled && !connected) {
+            sendSignal("ready");
+          }
+        }, 1500);
+
+        await createOffer();
+
+      } catch (err) {
+        console.error("DM call error:", err);
+
+        setError(
+          err.name === "NotAllowedError"
+            ? "Zezwól PreCORD na dostęp do mikrofonu."
+            : "Nie udało się uruchomić rozmowy."
+        );
+      }
+    };
+
+    start();
+
+    return () => {
+      cancelled = true;
+
+      if (readyInterval) {
+        clearInterval(readyInterval);
+      }
+
+      peer.close();
+      peerRef.current = null;
+
+      localStreamRef.current
+        ?.getTracks()
+        .forEach((track) => track.stop());
+
+      localStreamRef.current = null;
+
+      supabase.removeChannel(channel);
+      channelRef.current = null;
+    };
+  }, [call.callId, call.peerId, call.direction, userId]);
+
+  useEffect(() => {
+    localStreamRef.current
+      ?.getAudioTracks()
+      .forEach((track) => {
+        track.enabled = !muted;
+      });
+  }, [muted]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.srcObject = remoteStream;
+      audioRef.current.muted = deafened;
+      audioRef.current.play?.().catch(() => {});
+    }
+  }, [remoteStream, deafened]);
+
+  const leaveCall = () => {
+    onLeave?.();
+  };
+
+  return (
+    <div className="dm-voice-call-panel">
+      <div className="dm-voice-call-header">
+        <div>
+          <strong>Rozmowa głosowa</strong>
+          <span>
+            {connected
+              ? "Połączono"
+              : error
+                ? "Wystąpił problem"
+                : "Łączenie..."}
+          </span>
+        </div>
+
+        <span className="voice-live-indicator">
+          DM VOICE
+        </span>
+      </div>
+
+      <div className="dm-voice-call-user">
+        <div className="dm-voice-call-avatar">
+          {call.peerAvatar ? (
+            <img src={call.peerAvatar} alt="" />
+          ) : (
+            (call.peerName || "U").charAt(0).toUpperCase()
+          )}
+        </div>
+
+        <strong>{call.peerName || "Użytkownik"}</strong>
+
+        <span>
+          {error ||
+            (connected
+              ? "Rozmowa trwa"
+              : "Oczekiwanie na połączenie")}
+        </span>
+      </div>
+
+      <div className="voice-controls">
+        <button
+          type="button"
+          className={muted ? "is-active" : ""}
+          title={muted ? "Włącz mikrofon" : "Wycisz mikrofon"}
+          onClick={() => setMuted((value) => !value)}
+        >
+          {muted ? <MicOff size={19} /> : <Mic size={19} />}
+        </button>
+
+        <button
+          type="button"
+          className={deafened ? "is-active" : ""}
+          title={deafened ? "Włącz dźwięk" : "Wyłącz dźwięk"}
+          onClick={() => setDeafened((value) => !value)}
+        >
+          {deafened ? (
+            <VolumeX size={19} />
+          ) : (
+            <Headphones size={19} />
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="voice-leave-button"
+          onClick={leaveCall}
+          title="Zakończ rozmowę"
+        >
+          <PhoneOff size={19} />
+          Rozłącz
+        </button>
+      </div>
+
+      <audio ref={audioRef} autoPlay />
+    </div>
+  );
+} 
+
+
+
+
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [serverUnreadCounts, setServerUnreadCounts] = useState({});
@@ -165,6 +726,10 @@ const [serverMemberships, setServerMemberships] = useState({
   userIds: [],
 });
 const [databaseChannels, setDatabaseChannels] = useState([]);
+const [createVoiceChannelOpen, setCreateVoiceChannelOpen] = useState(false);
+const [newVoiceChannelName, setNewVoiceChannelName] = useState("");
+const [activeVoiceChannel, setActiveVoiceChannel] = useState(null);
+const [voiceParticipants, setVoiceParticipants] = useState([]);
 const [databaseMessages, setDatabaseMessages] = useState([]);
 const [authEmail, setAuthEmail] = useState("");
 const [authPassword, setAuthPassword] = useState("");
@@ -172,128 +737,38 @@ const [isRegistering, setIsRegistering] = useState(false);
 const [authError, setAuthError] = useState("");
 const [authSuccess, setAuthSuccess] = useState("");
 useEffect(() => {
-  supabase.auth.getSession().then(({ data, error }) => {
-    if (error) {
-      console.error("Błąd pobierania sesji:", error);
-    }
-
-    setSession(data?.session ?? null);
-    setAuthLoading(false);
-  });
+  let isMounted = true;
 
   const {
     data: { subscription },
   } = supabase.auth.onAuthStateChange((_event, session) => {
-    setSession(session);
+    if (isMounted) {
+      setSession(session);
+      setAuthLoading(false);
+    }
   });
 
-  return () => subscription.unsubscribe();
-}, []);
-
-useEffect(() => {
-  if (!session?.user?.id) {
-    setReceivedFriendRequests([]);
-    return;
-  }
-
-  let cancelled = false;
-
-  async function loadReceivedFriendRequests() {
-    const { data: requests, error } = await supabase
-      .from("friend_requests")
-      .select("id, sender_id, created_at")
-      .eq("receiver_id", session.user.id)
-      .eq("status", "pending");
+  async function loadSession() {
+    const { data, error } = await supabase.auth.getSession();
+    console.log("SESJA PO PONOWNYM URUCHOMIENIU:", data?.session);
 
     if (error) {
-      console.error("Błąd pobierania zaproszeń:", error);
-      return;
+      console.error("Błąd pobierania sesji:", error);
     }
 
-    if (!requests?.length) {
-      if (!cancelled) setReceivedFriendRequests([]);
-      return;
+    if (isMounted) {
+      setSession(data?.session ?? null);
+      setAuthLoading(false);
     }
-
-    const senderIds = requests.map((request) => request.sender_id);
-
-    const { data: profiles, error: profilesError } = await supabase
-      .from("profiles")
-      .select("id, username, display_name, avatar_url, status")
-      .in("id", senderIds);
-
-    if (profilesError) {
-      console.error("Błąd pobierania profili nadawców:", profilesError);
-      return;
-    }
-
-    if (cancelled) return;
-
-    const profileMap = new Map(
-      (profiles || []).map((profile) => [profile.id, profile])
-    );
-
-    setReceivedFriendRequests(
-      requests.map((request) => {
-        const profile = profileMap.get(request.sender_id);
-
-        return {
-          id: request.id,
-          userId: request.sender_id,
-          tag: profile ? `@${profile.username}` : "@nieznany",
-          name: profile?.display_name || (profile?.username ? `@${profile.username}` : "Nieznany użytkownik"),
-          avatar: profile?.avatar_url || "",
-          status: profile?.status || "offline",
-        };
-      })
-    );
   }
 
-async function loadBlockedUsers() {
-  const { data: blocks, error } = await supabase
-    .from("user_blocks")
-    .select("blocked_id")
-    .eq("blocker_id", session.user.id);
-
-  if (error) {
-    console.error("Błąd pobierania blokad:", error);
-    return;
-  }
-
-  const blockedIds = (blocks || []).map((item) => item.blocked_id);
-
-  if (blockedIds.length === 0) {
-    if (!cancelled) setBlockedUsers([]);
-    return;
-  }
-
-  const { data: profiles, error: profilesError } = await supabase
-    .from("profiles")
-    .select("id, username")
-    .in("id", blockedIds);
-
-  if (profilesError) {
-    console.error("Błąd pobierania zablokowanych profili:", profilesError);
-    return;
-  }
-
-  if (cancelled) return;
-
-  setBlockedUsers(
-    (profiles || []).map((profile) => `@${profile.username}`)
-  );
-}
-
-
-
-
-  loadReceivedFriendRequests();
-loadBlockedUsers();
+  loadSession();
 
   return () => {
-    cancelled = true;
+    isMounted = false;
+    subscription.unsubscribe();
   };
-}, [session?.user?.id]);
+}, []);
 
 
 
@@ -553,7 +1028,9 @@ const channelsByServer = {};
     channelsByServer[channel.server_id] = [];
   }
 
-  channelsByServer[channel.server_id].push(channel.name);
+  if (!String(channel.name || "").startsWith("voice:")) {
+    channelsByServer[channel.server_id].push(channel.name);
+  }
 });
 
 
@@ -751,6 +1228,7 @@ memberRoles: memberRolesByServer[item.id] || {},
   }, [session?.user?.id, activeServerId]);
   
   const channels = activeServer?.channels || [];
+  const voiceChannels = databaseChannels.filter((channel) => String(channel.name || "").startsWith("voice:")).map((channel) => ({ ...channel, displayName: channel.name.slice(6) }));
   const channelMessages = activeServer?.channelMessages || {};
 
   const [activeChannel, setActiveChannel] = useState(
@@ -777,6 +1255,7 @@ useEffect(() => {
   }
 
   async function loadChannels() {
+    setDatabaseChannels([]);
     const { data, error } = await supabase
       .from("server_channels")
       .select("id, server_id, name")
@@ -1378,6 +1857,78 @@ const serverMembers = [
 
  // WIADOMOŚCI PRYWATNE
 const [dmConversations, setDmConversations] = useState(loadDMConversations);
+const [incomingDMCall, setIncomingDMCall] = useState(null);
+const [activeDMCall, setActiveDMCall] = useState(null);
+const [dmCallError, setDmCallError] = useState("");
+const dmCallInboxRef = useRef(null);
+
+useEffect(() => {
+  const userId = session?.user?.id;
+  if (!userId) return;
+
+  const channel = supabase
+    .channel(`precord-dm-calls-${userId}`)
+    .on(
+      "broadcast",
+      { event: "dm-call-invite" },
+      ({ payload }) => {
+        if (!payload?.from || !payload?.callId) return;
+
+        setIncomingDMCall({
+          callId: payload.callId,
+          from: payload.from,
+          callerName: payload.callerName || "Użytkownik",
+          callerAvatar: payload.callerAvatar || "",
+        });
+      }
+    )
+    .on(
+      "broadcast",
+      { event: "dm-call-accepted" },
+      ({ payload }) => {
+        setActiveDMCall((previous) => {
+          if (!previous || previous.callId !== payload?.callId) {
+            return previous;
+          }
+
+          return { ...previous, status: "connected" };
+        });
+      }
+    )
+    .on(
+      "broadcast",
+      { event: "dm-call-rejected" },
+      ({ payload }) => {
+        setActiveDMCall((previous) =>
+          previous?.callId === payload?.callId ? null : previous
+        );
+
+        setDmCallError("Użytkownik odrzucił połączenie.");
+      }
+    )
+.on(
+  "broadcast",
+  { event: "dm-call-ended" },
+  ({ payload }) => {
+    setActiveDMCall((previous) =>
+      previous?.callId === payload?.callId ? null : previous
+    );
+
+    setIncomingDMCall((previous) =>
+      previous?.callId === payload?.callId ? null : previous
+    );
+  }
+)
+
+    .subscribe();
+
+  dmCallInboxRef.current = channel;
+
+  return () => {
+    dmCallInboxRef.current = null;
+    supabase.removeChannel(channel);
+  };
+}, [session?.user?.id]);
 
 const [dmGroups, setDmGroups] = useState(loadDMGroups);
 const [openDMGroupMenu, setOpenDMGroupMenu] = useState(null);
@@ -1506,6 +2057,125 @@ const toggleDMGroup = (groupId) => {
   );
   const [friendsTab, setFriendsTab] = useState("friends");
   const activeDMFriend = friends.find((item) => item.tag === activeDmId);
+  const startDMCall = async () => {
+  const userId = session?.user?.id;
+  const friendId = activeDMFriend?.userId;
+
+  if (!userId || !friendId) {
+    setDmCallError("Nie można rozpocząć połączenia.");
+    return;
+  }
+
+  if (activeDMCall || incomingDMCall) return;
+
+  const callId = crypto.randomUUID();
+
+  const channel = supabase.channel(`precord-dm-calls-${friendId}`);
+
+  setDmCallError("");
+
+  const { error } = await new Promise((resolve) => {
+    channel.subscribe(async (status) => {
+      if (status !== "SUBSCRIBED") return;
+
+      const result = await channel.send({
+        type: "broadcast",
+        event: "dm-call-invite",
+        payload: {
+          callId,
+          from: userId,
+          callerName: username,
+          callerAvatar: avatar || "",
+        },
+      });
+
+      resolve({ error: result === "ok" ? null : result });
+    });
+  });
+
+  await supabase.removeChannel(channel);
+
+  if (error) {
+    setDmCallError("Nie udało się wysłać zaproszenia.");
+    return;
+  }
+
+  setActiveDMCall({
+    callId,
+    peerId: friendId,
+    peerName: activeDMFriend.name,
+    peerAvatar: activeDMFriend.avatar || "",
+    status: "calling",
+    direction: "outgoing",
+  });
+};
+const respondToDMCall = async (accepted) => {
+  if (!incomingDMCall) return;
+
+  const call = incomingDMCall;
+
+  const channel = supabase.channel(`precord-dm-calls-${call.from}`);
+
+  await new Promise((resolve) => {
+    channel.subscribe(async (status) => {
+      if (status !== "SUBSCRIBED") return;
+
+      await channel.send({
+        type: "broadcast",
+        event: accepted ? "dm-call-accepted" : "dm-call-rejected",
+        payload: {
+          callId: call.callId,
+          from: session.user.id,
+        },
+      });
+
+      resolve();
+    });
+  });
+
+  await supabase.removeChannel(channel);
+
+  if (accepted) {
+    setActiveDMCall({
+      callId: call.callId,
+      peerId: call.from,
+      peerName: call.callerName,
+      status: "connected",
+      direction: "incoming",
+    });
+  }
+
+  setIncomingDMCall(null);
+};
+const endDMCall = async () => {
+  const call = activeDMCall;
+
+  if (!call) return;
+
+  const channel = supabase.channel(
+    `precord-dm-calls-${call.peerId}`
+  );
+
+  await new Promise((resolve) => {
+    channel.subscribe(async (status) => {
+      if (status !== "SUBSCRIBED") return;
+
+      await channel.send({
+        type: "broadcast",
+        event: "dm-call-ended",
+        payload: {
+          callId: call.callId,
+          from: session.user.id,
+        },
+      });
+
+      resolve();
+    });
+  });
+
+  await supabase.removeChannel(channel);
+  setActiveDMCall(null);
+};
 
   useEffect(() => {
     if (!session?.user?.id) {
@@ -3355,6 +4025,14 @@ localStorage.setItem("precord_status", "online");
 }
 
 setAuthPassword("");
+
+const { data: sessionData } = await supabase.auth.getSession();
+
+console.log("SESJA PO LOGOWANIU:", sessionData.session);
+console.log(
+  "ZAPIS W LOCALSTORAGE:",
+  localStorage.getItem("precord_supabase_session")
+);
 }
 
 
@@ -3723,6 +4401,7 @@ function renderServerInviteCard(invite) {
 
 
   function switchServer(server) {
+    setActiveVoiceChannel(null);
     setActiveServerId(server.id);
     setActiveChannel(server.channels?.[0] || "");
     setActiveNavigation("precord");
@@ -5030,6 +5709,47 @@ if (!session) {
 
   return (
         <div className={`app navigation-${settings.navigationPosition || "bottom"} ${settings.compactMode ? "compact-mode" : ""}`}>
+        {incomingDMCall && (
+  <div className="dm-incoming-call-overlay">
+    <div className="dm-incoming-call">
+      <div className="dm-incoming-call-icon">
+        <Phone size={28} />
+      </div>
+
+      <h2>Połączenie przychodzące</h2>
+
+      <div className="dm-incoming-caller">
+        {incomingDMCall.callerAvatar ? (
+          <img src={incomingDMCall.callerAvatar} alt="" />
+        ) : (
+          <span>{incomingDMCall.callerName.charAt(0).toUpperCase()}</span>
+        )}
+      </div>
+
+      <p>{incomingDMCall.callerName}</p>
+
+      <div className="dm-incoming-call-actions">
+        <button
+          type="button"
+          className="dm-call-accept"
+          onClick={() => respondToDMCall(true)}
+        >
+          <Phone size={18} />
+          Odbierz
+        </button>
+
+        <button
+          type="button"
+          className="dm-call-reject"
+          onClick={() => respondToDMCall(false)}
+        >
+          <PhoneOff size={18} />
+          Odrzuć
+        </button>
+      </div>
+    </div>
+  </div>
+)}
           {permissionMessage && (
   <div
     style={{
@@ -5275,6 +5995,32 @@ setStatusMenuOpen(false);
           >
             <Settings size={20} />
           </button>
+                    <div className="window-controls">
+            <button
+              type="button"
+              title="Minimalizuj"
+              onClick={() => window.precordWindow?.minimize()}
+            >
+              −
+            </button>
+
+            <button
+              type="button"
+              title="Maksymalizuj / Przywróć"
+              onClick={() => window.precordWindow?.maximize()}
+            >
+              □
+            </button>
+
+            <button
+              type="button"
+              className="window-close"
+              title="Ukryj do zasobnika"
+              onClick={() => window.precordWindow?.close()}
+            >
+              ×
+            </button>
+          </div>
         </div>
       </header>
 
@@ -5811,6 +6557,14 @@ setStatusMenuOpen(false);
   </div>
 </div>
                   <div className="dm-header-actions">
+                    <button
+  type="button"
+  className="dm-call-button"
+  title="Rozpocznij rozmowę głosową"
+  onClick={startDMCall}
+>
+  <Phone size={19} />
+</button>
                     <div className="dm-message-search">
                       <Search size={15} />
                       <input
@@ -5843,7 +6597,36 @@ setStatusMenuOpen(false);
 </button>
                   </div>
                 </div>
+{activeDMCall?.status === "calling" && (
+  <div className="dm-calling-panel">
+    <div className="dm-calling-info">
+      <Phone size={20} />
+      <div>
+        <strong>Dzwonienie…</strong>
+        <span>Oczekiwanie na odebranie przez {activeDMCall.peerName}</span>
+      </div>
+    </div>
 
+    <button
+      type="button"
+      className="voice-leave-button"
+      onClick={endDMCall}
+    >
+      <PhoneOff size={18} />
+      Anuluj
+    </button>
+  </div>
+)}
+
+{activeDMCall?.status === "connected" && (
+  <DMVoiceCall
+    call={activeDMCall}
+    userId={session?.user?.id}
+    userName={username}
+    userAvatar={avatar}
+    onLeave={endDMCall}
+  />
+)}
                 <div
                   className="messages-area dm-messages-area"
                   ref={dmMessagesAreaRef}
@@ -6088,9 +6871,41 @@ setStatusMenuOpen(false);
   )}
 </div>
 
-
-           
-
+<div className="section-heading voice-section-heading">
+  <span>KANAŁY GŁOSOWE</span>
+  {hasServerPermission("manageChannels") && (
+    <button className="add-channel-button" title="Utwórz kanał głosowy" onClick={() => { setNewVoiceChannelName(""); setCreateVoiceChannelOpen(true); }}>
+      <Plus size={17} />
+    </button>
+  )}
+</div>
+<div className="voice-channel-list">
+  {voiceChannels.map((channel) => (
+    <div className={`voice-channel-item ${activeVoiceChannel === channel.displayName ? "active" : ""}`} key={channel.id}>
+      <button type="button" className="voice-channel-select" onClick={() => { setActiveVoiceChannel(channel.displayName); setActiveNavigation("precord"); }}>
+        <Volume2 size={17} /><span>{channel.displayName}</span>
+      </button>
+      <button type="button" className="voice-channel-join" title="Dołącz" onClick={() => { setActiveVoiceChannel(channel.displayName); setActiveNavigation("precord"); }}>Dołącz</button>
+      {activeVoiceChannel === channel.displayName && voiceParticipants.length > 0 && (
+        <div className="voice-channel-participants">
+          {voiceParticipants.map((person) => (
+            <div className="voice-channel-participant" key={person.id} title={person.name}>
+              <span className="voice-channel-participant-avatar">
+                {person.avatar ? (
+                  <img src={person.avatar} alt={person.name} />
+                ) : (
+                  (person.name || "U").charAt(0).toUpperCase()
+                )}
+              </span>
+              <span>{person.name}{person.id === session?.user?.id ? " (Ty)" : ""}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  ))}
+  {voiceChannels.length === 0 && <p className="voice-channel-empty">Brak kanałów głosowych</p>}
+</div>
 
 <div ref={channelMenuRef}>
   {/* KANAŁY BEZ KATEGORII */}
@@ -6336,6 +7151,18 @@ setStatusMenuOpen(false);
           </aside>
 
           <section className="chat-panel">
+            {activeVoiceChannel ? (
+              <VoiceRoom
+                serverId={activeServer.id}
+                channelName={activeVoiceChannel}
+                userId={session?.user?.id}
+                userName={username}
+                userAvatar={avatar}
+                onParticipantsChange={setVoiceParticipants}
+                onLeave={() => { setActiveVoiceChannel(null); setVoiceParticipants([]); }}
+              />
+            ) : (
+            <>
             <div className="chat-header">
               <div className="chat-title">
                 <Hash size={22} />
@@ -6713,7 +7540,8 @@ setStatusMenuOpen(false);
     </button>
   </div>
 </div>
-
+            </>
+            )}
           </section>
 
           <aside className="members-panel">
@@ -9202,6 +10030,33 @@ localStorage.setItem("precord_avatar", newAvatar || "");
   </div>
 )}
 
+
+{/* TWORZENIE KANAŁU GŁOSOWEGO */}
+{createVoiceChannelOpen && activeServer && hasServerPermission("manageChannels") && (
+  <div className="modal-overlay" onClick={() => setCreateVoiceChannelOpen(false)}>
+    <div className="edit-profile-modal create-channel-modal" onClick={(event) => event.stopPropagation()}>
+      <h2>Utwórz kanał głosowy</h2>
+      <p>Wpisz nazwę nowego kanału głosowego.</p>
+      <input type="text" placeholder="np. Pogaduchy" value={newVoiceChannelName} onChange={(event) => setNewVoiceChannelName(event.target.value)} autoFocus />
+      <div className="modal-actions">
+        <button onClick={() => setCreateVoiceChannelOpen(false)}>Anuluj</button>
+        <button className="save-profile-button" onClick={async () => {
+          if (!hasServerPermission("manageChannels")) return;
+          const name = newVoiceChannelName.trim().replace(/^voice:/i, "");
+          if (!name) return;
+          const exists = databaseChannels.some((item) => item.name.toLowerCase() === `voice:${name.toLowerCase()}`);
+          if (exists) { showToast("Taki kanał głosowy już istnieje!", "error"); return; }
+          const { data, error } = await supabase.from("server_channels").insert({ server_id: activeServer.id, name: `voice:${name}` }).select("id, server_id, name").single();
+          if (error) { console.error("Błąd tworzenia kanału głosowego:", error); showToast("Nie udało się utworzyć kanału głosowego: " + error.message, "error"); return; }
+          setDatabaseChannels((previous) => [...previous, data]);
+          setNewVoiceChannelName("");
+          setCreateVoiceChannelOpen(false);
+          showToast("Kanał głosowy został utworzony!");
+        }}>Utwórz kanał</button>
+      </div>
+    </div>
+  </div>
+)}
 
 {/* TWORZENIE KATEGORII */}
 {createCategoryOpen && activeServer && (

@@ -1,11 +1,11 @@
 {
   "name": "precord-desktop",
-  "version": "1.0.4",
+  "version": "1.0.7",
   "main": "main.js",
   "scripts": {
     "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\"",
     "build": "npm.cmd run build --prefix frontend && electron-builder",
-    "release": "npm.cmd run build --prefix frontend && electron-builder --publish always"
+    "release": "npm.cmd run build --prefix frontend && electron-builder"
   },
   "devDependencies": {
     "concurrently": "^10.1.0",
@@ -20,6 +20,7 @@
       "output": "release"
     },
     "files": [
+      "preload.js",
       "main.js",
       "precord-icon.ico",
       "precord-logo.png",
