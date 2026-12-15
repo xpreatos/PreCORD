@@ -31,11 +31,12 @@
     "icon": "precord-icon.ico",
     "artifactName": "PreCORD-Setup-${version}.${ext}"
   },
-  "publish": {
-    "provider": "github",
-    "owner": "xpreatos",
-    "repo": "PreCORD",
-    "releaseType": "release"
-  }
+"publish": {
+  "provider": "github",
+  "owner": "xpreatos",
+  "repo": "PreCORD",
+  "releaseType": "release",
+  "tagName": "v${version}"
+}
 }
 }
