@@ -17,6 +17,31 @@ let startupTimer = null;
 let updateCheckTimer = null;
 let updateInProgress = false;
 let updateDownloaded = false;
+// SINGLE INSTANCE — tylko jedna instancja PreCORD
+
+const gotTheLock = app.requestSingleInstanceLock();
+
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+
+    if (!mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+
+    if (mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(true);
+    }
+
+    mainWindow.focus();
+  });
+}
 
 ipcMain.on("precord:minimize", () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -385,7 +410,8 @@ autoUpdater.on("error", (error) => {
 
 // URUCHAMIANIE
 
-app.whenReady().then(() => {
+if (gotTheLock) {
+  app.whenReady().then(() => {
   app.setAppUserModelId("com.precord.desktop");
 
   showSplash("Uruchamianie PreCORD...");
@@ -431,3 +457,4 @@ app.on("before-quit", () => {
 app.on("window-all-closed", () => {
   // PreCORD pozostaje w zasobniku systemowym.
 });
+}
