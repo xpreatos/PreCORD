@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import {
   Settings, Copy, Plus, Hash, Send, Bell, Users, MessageCircle,
   Pencil, Trash2, Search, Smile, X, UserPlus, Clock, Check,
-  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,
+  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,FolderInput,Folder
 } from "lucide-react";
 import "./App.css";
 import { MailCheck } from "lucide-react";
@@ -27,6 +27,7 @@ const defaultSettings = {
   showOnlineStatus: true,
   compactMode: false,
   sound: false,
+  navigationPosition: "bottom",
 };
 
 const statusLabels = {
@@ -72,6 +73,33 @@ function loadDMConversations() {
       unread: Boolean(conversation.unread),
       status: conversation.status || "offline",
     }));
+}
+
+
+
+function loadDMGroups() {
+  const savedGroups = loadStoredArray("precord_dm_groups");
+
+  return savedGroups.length > 0
+    ? savedGroups
+    : [
+        {
+          id: "default",
+          name: "Wszystkie",
+          icon: "users",
+          collapsed: false,
+        },
+      ];
+}
+
+function loadDMGroupAssignments() {
+  try {
+    return JSON.parse(
+      localStorage.getItem("precord_dm_group_assignments") || "{}"
+    );
+  } catch {
+    return {};
+  }
 }
 
 function loadDeletedDMMessageIds(userId) {
@@ -1348,8 +1376,106 @@ const serverMembers = [
 
 
 
-  // WIADOMOŚCI PRYWATNE
-  const [dmConversations, setDmConversations] = useState(loadDMConversations);
+ // WIADOMOŚCI PRYWATNE
+const [dmConversations, setDmConversations] = useState(loadDMConversations);
+
+const [dmGroups, setDmGroups] = useState(loadDMGroups);
+const [openDMGroupMenu, setOpenDMGroupMenu] = useState(null);
+const [showCreateDMGroup, setShowCreateDMGroup] = useState(false);
+const [dmGroupToDelete, setDmGroupToDelete] = useState(null);
+const [newDMGroupName, setNewDMGroupName] = useState("");
+
+const [dmGroupAssignments, setDmGroupAssignments] = useState(
+  loadDMGroupAssignments
+);
+
+const createDMGroup = () => {
+  const name = newDMGroupName.trim();
+
+  if (!name) {
+    console.log("Nazwa grupy jest pusta");
+    return;
+  }
+
+  const newGroup = {
+    id: `group-${Date.now()}`,
+    name: name,
+    icon: "users",
+    collapsed: false,
+  };
+
+  console.log("TWORZĘ GRUPĘ:", newGroup);
+
+  setDmGroups((previous) => {
+    const updated = [...previous, newGroup];
+    console.log("NOWE GRUPY:", updated);
+    return updated;
+  });
+
+  setNewDMGroupName("");
+  setShowCreateDMGroup(false);
+};
+
+const renameDMGroup = (groupId) => {
+  const group = dmGroups.find((item) => item.id === groupId);
+  if (!group || groupId === "default") return;
+
+  const name = window.prompt("Podaj nową nazwę grupy:", group.name);
+
+  if (!name?.trim()) return;
+
+  setDmGroups((previous) =>
+    previous.map((item) =>
+      item.id === groupId ? { ...item, name: name.trim() } : item
+    )
+  );
+};
+
+const deleteDMGroup = (groupId) => {
+  if (groupId === "default") return;
+
+  const group = dmGroups.find((item) => item.id === groupId);
+  if (!group) return;
+
+  setDmGroupToDelete(group);
+};
+
+const confirmDeleteDMGroup = () => {
+  if (!dmGroupToDelete) return;
+
+  const groupId = dmGroupToDelete.id;
+
+  setDmGroups((previous) =>
+    previous.filter((item) => item.id !== groupId)
+  );
+
+  setDmGroupAssignments((previous) => {
+    const updated = { ...previous };
+
+    Object.keys(updated).forEach((conversationId) => {
+      if (updated[conversationId] === groupId) {
+        delete updated[conversationId];
+      }
+    });
+
+    return updated;
+  });
+
+  setDmGroupToDelete(null);
+};
+
+const toggleDMGroup = (groupId) => {
+  setDmGroups((previous) =>
+    previous.map((group) =>
+      group.id === groupId
+        ? { ...group, collapsed: !group.collapsed }
+        : group
+    )
+  );
+};
+
+
+
   const [activeDmId, setActiveDmId] = useState(
     () => localStorage.getItem("precord_active_dm") || ""
   );
@@ -2342,6 +2468,17 @@ useEffect(() => {
       showToast("Nie udało się zapisać rozmów prywatnych.", "error");
     }
   }, [dmConversations]);
+
+  useEffect(() => {
+  localStorage.setItem("precord_dm_groups", JSON.stringify(dmGroups));
+}, [dmGroups]);
+
+useEffect(() => {
+  localStorage.setItem(
+    "precord_dm_group_assignments",
+    JSON.stringify(dmGroupAssignments)
+  );
+}, [dmGroupAssignments]);
 
 
 
@@ -3551,7 +3688,7 @@ async function joinServerFromInviteLink(inviteCode = pendingInviteCode) {
 
 function renderServerInviteCard(invite) {
   const icon = invite?.serverIcon || "";
-  const iconIsImage = /^(https?:\/\/|data:image\/|\/)/i.test(icon);
+  const iconIsImage = /^(https?:\/\/|data:image\/|\/|\.\/)/i.test(icon);
 
   return (
     <div
@@ -4225,6 +4362,45 @@ async function rejectFriendRequest(requestId) {
     event.target.value = "";
   }
 
+
+
+  function handleImagePaste(event) {
+  const items = event.clipboardData?.items;
+  if (!items) return;
+
+  for (const item of items) {
+    if (!item.type.startsWith("image/")) continue;
+
+    const file = item.getAsFile();
+    if (!file) continue;
+
+    if (file.size > 5 * 1024 * 1024) {
+      showToast("Obraz może mieć maksymalnie 5 MB.", "error");
+      return;
+    }
+
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      setPendingAttachment({
+        name: `wklejony-obraz-${Date.now()}.png`,
+        type: file.type,
+        data: reader.result,
+        size: file.size,
+      });
+
+      showToast("Obraz dodany do załączników!", "success");
+    };
+
+    reader.onerror = () => {
+      showToast("Nie udało się odczytać obrazu.", "error");
+    };
+
+    reader.readAsDataURL(file);
+    return;
+  }
+}
+
   function openMessageContextMenu(event, messageItem, source = "channel") {
     event.preventDefault();
     setMessageContextMenu({
@@ -4755,7 +4931,23 @@ function confirmRenameChannel() {
     setNotificationsOpen(false);
   }
 if (authLoading) {
-  return <div className="auth-loading">Ładowanie PreCORD...</div>;
+  return (
+    <div className="precord-loading-screen">
+      <div className="precord-loading-content">
+        <img src={DEFAULT_LOGO} alt="PreCORD" />
+
+        <strong>PreCORD</strong>
+
+        <div className="precord-loading-bar">
+          <span />
+        </div>
+
+        <span className="precord-loading-label">
+          Ładowanie...
+        </span>
+      </div>
+    </div>
+  );
 }
 if (!session) {
   return (
@@ -4837,7 +5029,7 @@ if (!session) {
 
 
   return (
-        <div className={`app ${settings.compactMode ? "compact-mode" : ""}`}>
+        <div className={`app navigation-${settings.navigationPosition || "bottom"} ${settings.compactMode ? "compact-mode" : ""}`}>
           {permissionMessage && (
   <div
     style={{
@@ -5121,78 +5313,333 @@ setStatusMenuOpen(false);
               )}
             </div>
 
-            <div className="dm-conversation-list">
-              {filteredConversations.length === 0 ? (
-                <div className="dm-empty-list">
-                  <MessageCircle size={28} />
-                  <p>{dmConversations.length === 0 ? "Nie masz jeszcze żadnych rozmów." : "Nie znaleziono rozmów."}</p>
-                </div>
-              ) : (
-                filteredConversations.map((conversation) => {
-  const lastMessage = conversation.messages?.[conversation.messages.length - 1];
-  const friend = friends.find((item) => item.tag === conversation.tag);
-  const currentStatus = friend?.status || conversation.status || "offline";
+{dmGroupToDelete && (
+  <div className="modal-overlay">
+    <div className="modal-content dm-confirm-modal">
+      <div className="dm-confirm-icon">
+        <Trash2 size={24} />
+      </div>
 
-                  return (
-                    <div className={`dm-conversation-row ${activeDmId === conversation.id ? "active" : ""}`} key={conversation.id}>
+      <h3>Usuń grupę?</h3>
+
+      <p>
+        Czy na pewno chcesz usunąć grupę
+        <strong> „{dmGroupToDelete.name}”</strong>?
+      </p>
+
+      <p className="dm-confirm-note">
+        Rozmowy z tej grupy zostaną przeniesione do „Wszystkie”.
+      </p>
+
+      <div className="modal-actions">
+        <button
+          type="button"
+          onClick={() => setDmGroupToDelete(null)}
+        >
+          Anuluj
+        </button>
+
+        <button
+          type="button"
+          className="dm-danger-button"
+          onClick={confirmDeleteDMGroup}
+        >
+          Usuń grupę
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+
+
+
+
+
+
+{showCreateDMGroup && (
+  <div className="modal-overlay">
+    <div className="modal-content">
+      <h3>Nowa grupa DM</h3>
+
+      <input
+        type="text"
+        placeholder="Nazwa grupy..."
+        value={newDMGroupName}
+        maxLength={30}
+        autoFocus
+        onChange={(event) => setNewDMGroupName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") createDMGroup();
+          if (event.key === "Escape") setShowCreateDMGroup(false);
+        }}
+      />
+
+      <div className="modal-actions">
+        <button
+          type="button"
+          onClick={() => setShowCreateDMGroup(false)}
+        >
+          Anuluj
+        </button>
+
+        <button
+          type="button"
+          onClick={createDMGroup}
+          disabled={!newDMGroupName.trim()}
+        >
+          Utwórz
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+
+
+           <div className="dm-conversation-list">
+  <div className="dm-groups-toolbar">
+    <span>GRUPY ROZMÓW</span>
+<button
+  type="button"
+  title="Utwórz grupę"
+  onClick={() => setShowCreateDMGroup(true)}
+>
+  +
+</button>
+  </div>
+
+ {filteredConversations.length === 0 && (
+  <div className="dm-empty-list">
+    <MessageCircle size={28} />
+    <p>
+      {dmConversations.length === 0
+        ? "Nie masz jeszcze żadnych rozmów."
+        : "Nie znaleziono rozmów."}
+    </p>
+  </div>
+)}
+
+{dmGroups.map((group) => {
+      const groupConversations = filteredConversations.filter(
+        (conversation) =>
+          (dmGroupAssignments[conversation.id] || "default") === group.id
+      );
+
+      return (
+        <div className="dm-group" key={group.id}>
+         {group.id !== "default" && (
+  <div className="dm-group-header">
+    <button
+      type="button"
+      className="dm-group-toggle"
+      onClick={() => toggleDMGroup(group.id)}
+    >
+      <span className="dm-group-arrow">
+        {group.collapsed ? "›" : "⌄"}
+      </span>
+
+      <span>{group.name}</span>
+
+      <span className="dm-group-count">
+        {groupConversations.length}
+      </span>
+    </button>
+
+    <div className="dm-group-actions">
+      <button
+        type="button"
+        title="Zmień nazwę"
+        onClick={() => renameDMGroup(group.id)}
+      >
+        ✎
+      </button>
+
+      <button
+        type="button"
+        title="Usuń grupę"
+        onClick={() => deleteDMGroup(group.id)}
+      >
+        <Trash2 size={13} />
+      </button>
+    </div>
+  </div>
+)}
+
+          {(group.id === "default" || !group.collapsed) && (
+            <div className="dm-group-conversations">
+              {groupConversations.map((conversation) => {
+                const lastMessage =
+                  conversation.messages?.[conversation.messages.length - 1];
+
+                const friend = friends.find(
+                  (item) => item.tag === conversation.tag
+                );
+
+                const currentStatus =
+                  friend?.status || conversation.status || "offline";
+
+                return (
+                  <div
+                    className={`dm-conversation-row ${
+                      activeDmId === conversation.id ? "active" : ""
+                    }`}
+                    key={conversation.id}
+                  >
+                    <button
+                      type="button"
+                      className={`dm-conversation ${
+                        activeDmId === conversation.id ? "active" : ""
+                      }`}
+                      onClick={() => openDMConversation(conversation.id)}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
+                      <div className="dm-avatar">
+                        {friend?.avatar ? (
+                          <img
+                            src={friend.avatar}
+                            alt={friend.name || conversation.name}
+                            className="dm-avatar-image"
+                          />
+                        ) : (
+                          (friend?.name || conversation.name)
+                            .charAt(0)
+                            .toUpperCase()
+                        )}
+
+                        <span className={`status-dot ${currentStatus}`} />
+                      </div>
+
+                      <div className="dm-conversation-info">
+                        <strong>
+                          {friend?.name || conversation.name}
+                        </strong>
+
+                        <span className="dm-user-status">
+                          {currentStatus === "offline"
+                            ? "Offline"
+                            : statusOptions.find(
+                                (status) => status.id === currentStatus
+                              )?.name || "Offline"}
+                        </span>
+
+                        <span>
+                          {conversation.muted ? "Wyciszono rozmowę · " : ""}
+                          {lastMessage
+                            ? `${lastMessage.isOwn ? "Ty: " : ""}${
+                                lastMessage.text ||
+                                lastMessage.attachment?.name ||
+                                "Załącznik"
+                              }`
+                            : "Rozpocznij rozmowę"}
+                        </span>
+                      </div>
+
+                      {(conversation.unreadCount ||
+                        (conversation.unread ? 1 : 0)) > 0 && (
+                        <span
+                          className="dm-unread-count"
+                          style={{ position: "relative", top: "10px" }}
+                        >
+                          {conversation.unreadCount || 1}
+                        </span>
+                      )}
+                    </button>
+
+                    <div className="dm-row-actions">
+                     <div className="dm-move-wrapper">
+  <button
+    type="button"
+    className="dm-move-button"
+    title="Przenieś do grupy"
+    onClick={() =>
+      setOpenDMGroupMenu(
+        openDMGroupMenu === conversation.id ? null : conversation.id
+      )
+    }
+  >
+    <FolderInput size={14} />
+  </button>
+
+  {openDMGroupMenu === conversation.id && (
+    <div className="dm-move-menu">
+      <div className="dm-move-menu-title">
+        PRZENIEŚ DO
+      </div>
+
+      {dmGroups.map((group) => {
+        const isSelected =
+          (dmGroupAssignments[conversation.id] || "default") === group.id;
+
+        return (
+          <button
+            type="button"
+            key={group.id}
+            className={`dm-move-option ${isSelected ? "selected" : ""}`}
+            onClick={() => {
+              setDmGroupAssignments((previous) => ({
+                ...previous,
+                [conversation.id]: group.id,
+              }));
+
+              setOpenDMGroupMenu(null);
+            }}
+          >
+            <Folder size={14} />
+
+            <span>
+              {group.name}
+            </span>
+
+            {isSelected && <Check size={14} />}
+          </button>
+        );
+      })}
+    </div>
+  )}
+</div>
                       <button
                         type="button"
-                        className={`dm-conversation ${activeDmId === conversation.id ? "active" : ""}`}
-                        onClick={() => openDMConversation(conversation.id)}
-                        style={{ flex: 1, minWidth: 0 }}
+                        title={
+                          conversation.muted
+                            ? "Włącz powiadomienia"
+                            : "Wycisz rozmowę"
+                        }
+                        onClick={() => toggleMuteConversation(conversation.id)}
                       >
-<div className="dm-avatar">
-  {friend?.avatar ? (
-    <img
-      src={friend.avatar}
-      alt={friend.name || conversation.name}
-      className="dm-avatar-image"
-    />
-  ) : (
-    (friend?.name || conversation.name).charAt(0).toUpperCase()
-  )}
-  <span className={`status-dot ${currentStatus}`} />
-</div>
-                    <div className="dm-conversation-info">
-  <strong>{friend?.name || conversation.name}</strong>
-  <span className="dm-user-status">
-    {currentStatus === "offline"
-  ? "Offline"
-  : statusOptions.find((status) => status.id === currentStatus)?.name || "Offline"}
-  </span>
-  <span>
-    {conversation.muted ? "Wyciszono rozmowę · " : ""}
-    {lastMessage
-      ? `${lastMessage.isOwn ? "Ty: " : ""}${lastMessage.text || lastMessage.attachment?.name || "Załącznik"}`
-      : "Rozpocznij rozmowę"}
-  </span>
-</div>
-                        {(conversation.unreadCount || (conversation.unread ? 1 : 0)) > 0 && (
-  <span
-  className="dm-unread-count"
-  style={{ position: "relative", top: "10px" }}
->
-    {conversation.unreadCount || 1}
-  </span>
-)}
+                        {conversation.muted ? (
+                          <VolumeX size={14} />
+                        ) : (
+                          <Volume2 size={14} />
+                        )}
                       </button>
 
-                      <div className="dm-row-actions">
-                        <button type="button" title={conversation.muted ? "Włącz powiadomienia" : "Wycisz rozmowę"} onClick={() => toggleMuteConversation(conversation.id)}>
-                          {conversation.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                        </button>
-                        <button type="button" title="Oznacz jako nieprzeczytane" onClick={() => markConversationUnread(conversation.id)}>
-                          <EyeOff size={14} />
-                        </button>
-                        <button type="button" title="Usuń rozmowę" onClick={() => deleteDMConversation(conversation.id)}>
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        title="Oznacz jako nieprzeczytane"
+                        onClick={() =>
+                          markConversationUnread(conversation.id)
+                        }
+                      >
+                        <EyeOff size={14} />
+                      </button>
+
+                      <button
+                        type="button"
+                        title="Usuń rozmowę"
+                        onClick={() => deleteDMConversation(conversation.id)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
-                  );
-                })
-              )}
+                  </div>
+                );
+              })}
             </div>
+          )}
+        </div>
+      );
+    })}
+</div>
 
             <div className="dm-pending-summary dm-people-panel">
               <div className="dm-people-tabs">
@@ -5527,6 +5974,7 @@ setStatusMenuOpen(false);
                   <button className="add-attachment" type="button" title="Dodaj obraz" onClick={() => attachmentInputRef.current?.click()}><Plus size={22} /></button>
                   <input
                     value={dmMessage}
+                    onPaste={handleImagePaste}
                     onChange={(event) => {
                       const value = event.target.value;
                       setDmMessage(value);
@@ -6958,6 +7406,48 @@ const unassignedMembers = onlineMembers.filter((member) => {
             </button>
             <h2>Ustawienia PreCORD</h2>
             <p>Dostosuj działanie aplikacji do swoich potrzeb.</p>
+
+<div style={{ padding: "15px 0", borderBottom: "1px solid #333" }}>
+  <strong style={{ display: "block", fontSize: 14, marginBottom: 5 }}>
+    Pozycja paska nawigacji
+  </strong>
+
+  <span style={{ color: "#888", fontSize: 12 }}>
+    Wybierz miejsce wyświetlania ikon serwerów i wiadomości prywatnych.
+  </span>
+
+  <select
+    value={settings.navigationPosition || "bottom"}
+    onChange={(event) =>
+      setSettings((previous) => ({
+        ...previous,
+        navigationPosition: event.target.value,
+      }))
+    }
+    style={{
+      display: "block",
+      width: "100%",
+      marginTop: 12,
+      padding: 10,
+      background: "#242424",
+      color: "#fff",
+      border: "1px solid #444",
+      borderRadius: 7,
+    }}
+  >
+    <option value="left">Lewo</option>
+    <option value="right">Prawo</option>
+    <option value="top">Góra</option>
+    <option value="bottom">Dół</option>
+  </select>
+</div>
+
+
+
+
+
+
+
 
             {[
               { key: "notifications", title: "Powiadomienia", description: "Włącz lub wyłącz powiadomienia aplikacji", icon: Bell },
