@@ -1,6 +1,6 @@
 {
   "name": "precord-desktop",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "main": "main.js",
   "scripts": {
     "start": "concurrently -k \"npm.cmd run dev --prefix frontend\" \"wait-on http://localhost:5173 && electron .\"",
