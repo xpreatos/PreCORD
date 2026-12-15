@@ -13,30 +13,36 @@
     "electron-builder": "^26.18.0",
     "wait-on": "^9.5.1"
   },
- "build": {
-  "appId": "com.precord.desktop",
-  "productName": "PreCORD",
-  "directories": {
-    "output": "release"
+  "build": {
+    "appId": "com.precord.desktop",
+    "productName": "PreCORD",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "precord-icon.ico",
+      "precord-logo.png",
+      "frontend/dist/**/*",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "precord-icon.ico",
+      "artifactName": "PreCORD-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "xpreatos",
+        "repo": "PreCORD",
+        "releaseType": "release",
+        "tagNamePrefix": "v"
+      }
+    ]
   },
-  "files": [
-    "main.js",
-    "precord-icon.ico",
-    "precord-logo.png",
-    "frontend/dist/**/*",
-    "node_modules/**/*"
-  ],
-  "win": {
-    "target": "nsis",
-    "icon": "precord-icon.ico",
-    "artifactName": "PreCORD-Setup-${version}.${ext}"
-  },
-"publish": {
-  "provider": "github",
-  "owner": "xpreatos",
-  "repo": "PreCORD",
-  "releaseType": "release",
-  "tagName": "v${version}"
-}
-}
+  "dependencies": {
+    "electron-log": "^5.4.4",
+    "electron-updater": "^6.8.11"
+  }
 }
