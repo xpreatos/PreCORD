@@ -6463,3 +6463,9 @@ select:focus {
     justify-content: flex-end;
   }
 }
+
+
+.chat-input-container:focus-within {
+  border-left-color: transparent !important;
+  border-right-color: #ff4545 !important;
+}
