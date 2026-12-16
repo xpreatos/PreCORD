@@ -5,3 +5,7 @@ contextBridge.exposeInMainWorld("precordWindow", {
   maximize: () => ipcRenderer.send("precord:maximize"),
   close: () => ipcRenderer.send("precord:close"),
 });
+
+contextBridge.exposeInMainWorld("precordDesktop", {
+  getScreenSources: () => ipcRenderer.invoke("precord:get-screen-sources"),
+});

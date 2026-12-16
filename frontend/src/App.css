@@ -6183,3 +6183,283 @@ select:focus {
   border-left-color: transparent !important;
   border-right-color: #ff4545 !important;
 }
+
+/* DM CALL — przewijany podgląd transmisji */
+.dm-voice-call-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: min(72vh, 720px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dm-voice-call-header,
+.dm-voice-call-panel > .voice-controls {
+  flex: 0 0 auto;
+}
+
+.dm-voice-call-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #555 transparent;
+  padding-right: 5px;
+}
+
+.dm-voice-call-scroll::-webkit-scrollbar,
+.dm-screen-picker-content::-webkit-scrollbar {
+  width: 7px;
+}
+
+.dm-voice-call-scroll::-webkit-scrollbar-thumb,
+.dm-screen-picker-content::-webkit-scrollbar-thumb {
+  border-radius: 10px;
+  background: #505055;
+}
+
+.dm-voice-call-scroll::-webkit-scrollbar-track,
+.dm-screen-picker-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Własny selektor udostępniania ekranu PreCORD */
+.dm-screen-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+  background: rgba(5, 5, 7, .78);
+  backdrop-filter: blur(9px);
+}
+
+.dm-screen-picker {
+  width: min(760px, 100%);
+  max-height: min( min(82vh, 820px), 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #39393e;
+  border-radius: 17px;
+  background: #17171a;
+  box-shadow: 0 24px 90px rgba(0, 0, 0, .6), 0 0 35px rgba(255, 69, 69, .07);
+}
+
+.dm-screen-picker-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 24px 26px 19px;
+  border-bottom: 1px solid #303035;
+}
+
+.dm-screen-picker-eyebrow {
+  color: #ff8b45;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.7px;
+}
+
+.dm-screen-picker-header h3 {
+  margin: 8px 0 5px;
+  color: #f5f5f6;
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.dm-screen-picker-header p {
+  margin: 0;
+  color: #929298;
+  font-size: 12px;
+}
+
+.dm-screen-picker-close {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border: 1px solid #38383e;
+  border-radius: 9px;
+  background: #222226;
+  color: #aaa;
+  font-size: 23px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dm-screen-picker-close:hover {
+  border-color: rgba(255, 90, 75, .5);
+  background: rgba(255, 69, 69, .12);
+  color: #ff7770;
+}
+
+.dm-screen-picker-content {
+  min-height: 180px;
+  overflow-y: auto;
+  padding: 20px 24px;
+}
+
+.dm-screen-picker-empty {
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #929298;
+  font-size: 13px;
+}
+
+.dm-screen-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+  gap: 13px;
+}
+
+.dm-screen-source-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid #36363c;
+  border-radius: 12px;
+  background: #202024;
+  color: #eee;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, transform .15s ease;
+}
+
+.dm-screen-source-card:hover {
+  transform: translateY(-2px);
+  border-color: #765044;
+  background: #252529;
+}
+
+.dm-screen-source-card.is-selected {
+  border-color: #ff7048;
+  background: rgba(255, 92, 65, .09);
+  box-shadow: 0 0 0 1px rgba(255, 112, 72, .18);
+}
+
+.dm-screen-source-preview {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid #38383e;
+  border-radius: 7px;
+  background: #101013;
+}
+
+.dm-screen-source-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.dm-screen-source-placeholder {
+  color: #777;
+  font-size: 30px;
+}
+
+.dm-screen-source-name {
+  overflow: hidden;
+  color: #eee;
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dm-screen-source-type {
+  color: #ffad70;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+}
+
+.dm-screen-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+  border-top: 1px solid #303035;
+  background: #19191d;
+}
+
+.dm-screen-picker-footer > span {
+  color: #77777e;
+  font-size: 11px;
+}
+
+.dm-screen-picker-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.dm-screen-picker-cancel,
+.dm-screen-picker-share {
+  min-height: 36px;
+  padding: 0 15px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dm-screen-picker-cancel {
+  border: 1px solid #3a3a40;
+  background: #242428;
+  color: #bbb;
+}
+
+.dm-screen-picker-cancel:hover {
+  background: #303036;
+  color: white;
+}
+
+.dm-screen-picker-share {
+  border: 1px solid #ff7048;
+  background: linear-gradient(110deg, #ff5548, #ff9a45);
+  color: #171313;
+}
+
+.dm-screen-picker-share:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.dm-screen-picker-share:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 620px) {
+  .dm-screen-picker-backdrop {
+    padding: 10px;
+  }
+
+  .dm-screen-picker-header,
+  .dm-screen-picker-content {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .dm-screen-picker-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 14px 16px;
+  }
+
+  .dm-screen-picker-footer > div {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

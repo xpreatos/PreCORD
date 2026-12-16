@@ -421,6 +421,10 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
   const [remoteStream, setRemoteStream] = useState(null);
   const [remoteVideoStream, setRemoteVideoStream] = useState(null);
   const [screenStream, setScreenStream] = useState(null);
+  const [showScreenPicker, setShowScreenPicker] = useState(false);
+  const [screenSources, setScreenSources] = useState([]);
+  const [loadingScreenSources, setLoadingScreenSources] = useState(false);
+  const [selectedScreenSourceId, setSelectedScreenSourceId] = useState("");
 
   const peerRef = useRef(null);
   const channelRef = useRef(null);
@@ -521,12 +525,28 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
 
     peer.ontrack = (event) => {
       const stream = event.streams?.[0] || new MediaStream([event.track]);
+
       if (event.track.kind === "video") {
-        setRemoteVideoStream(stream);
-        event.track.onended = () => setRemoteVideoStream(null);
-      } else {
-        setRemoteStream(stream);
+        // Video transceiver istnieje od początku rozmowy, nawet gdy nikt
+        // jeszcze nie udostępnia ekranu. Nie pokazuj pustego, czarnego podglądu.
+        const showVideo = () => {
+          if (event.track.readyState === "live" && !event.track.muted) {
+            setRemoteVideoStream(stream);
+          }
+        };
+
+        const hideVideo = () => {
+          setRemoteVideoStream((current) => current === stream ? null : current);
+        };
+
+        event.track.addEventListener("unmute", showVideo);
+        event.track.addEventListener("mute", hideVideo);
+        event.track.addEventListener("ended", hideVideo);
+        showVideo();
+        return;
       }
+
+      setRemoteStream(stream);
     };
 
     peer.onconnectionstatechange = () => {
@@ -717,25 +737,70 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
     setScreenStream(null);
   };
 
-  const startScreenShare = async () => {
+  const openScreenPicker = async () => {
+    const desktopAPI = window.precordDesktop;
+
+    if (!desktopAPI?.getScreenSources) {
+      setError("Nie można otworzyć wyboru ekranu. Sprawdź preload.js.");
+      return;
+    }
+
+    setLoadingScreenSources(true);
+    setShowScreenPicker(true);
+    setScreenSources([]);
+    setSelectedScreenSourceId("");
+
     try {
-      if (!navigator.mediaDevices?.getDisplayMedia) {
-        setError("Udostępnianie ekranu nie jest obsługiwane w tej wersji aplikacji.");
+      const sources = await desktopAPI.getScreenSources();
+      setScreenSources(Array.isArray(sources) ? sources : []);
+      if (sources?.length) {
+        setSelectedScreenSourceId(sources[0].id);
+      }
+    } catch (shareError) {
+      console.error("Nie udało się pobrać ekranów:", shareError);
+      setError("Nie udało się pobrać listy ekranów i okien.");
+      setShowScreenPicker(false);
+    } finally {
+      setLoadingScreenSources(false);
+    }
+  };
+
+  const startScreenShare = async () => {
+    const source = screenSources.find(
+      (item) => item.id === selectedScreenSourceId
+    );
+
+    if (!source) return;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: {
+            chromeMediaSource: "desktop",
+            chromeMediaSourceId: source.id,
+            maxFrameRate: 30,
+          },
+        },
+      });
+
+      const track = stream.getVideoTracks()[0];
+      if (!track) {
+        stream.getTracks().forEach((item) => item.stop());
         return;
       }
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false });
-      const track = stream.getVideoTracks()[0];
-      if (!track) return;
+
       screenStreamRef.current = stream;
       setScreenStream(stream);
       await videoSenderRef.current?.replaceTrack(track);
-      track.onended = () => { stopScreenShare(); };
+      track.onended = () => {
+        stopScreenShare();
+      };
+      setShowScreenPicker(false);
       setError("");
     } catch (shareError) {
-      if (shareError.name !== "NotAllowedError") {
-        console.error("DM screen share error:", shareError);
-        setError("Nie udało się rozpocząć udostępniania ekranu.");
-      }
+      console.error("DM screen share error:", shareError);
+      setError("Nie udało się rozpocząć udostępniania ekranu.");
     }
   };
 
@@ -762,6 +827,7 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
         </span>
       </div>
 
+      <div className="dm-voice-call-scroll">
       <div className="dm-voice-call-user">
         <div className="dm-voice-call-avatar">
           {call.peerAvatar ? (
@@ -787,6 +853,8 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
           {remoteVideoStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>{call.peerName || "Znajomy"} — LIVE</div><video autoPlay playsInline ref={(node) => { if (node) node.srcObject = remoteVideoStream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
         </div>
       )}
+      </div>
+
       <div className="voice-controls">
         <button
           type="button"
@@ -813,7 +881,7 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
         <button
           type="button"
           className={screenStream ? "is-active" : ""}
-          onClick={screenStream ? stopScreenShare : startScreenShare}
+          onClick={screenStream ? stopScreenShare : openScreenPicker}
           title={screenStream ? "Zatrzymaj transmisję" : "Udostępnij ekran"}
         >
           {screenStream ? "■ Zatrzymaj stream" : "▣ Udostępnij ekran"}
@@ -830,6 +898,60 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
       </div>
 
       <audio ref={audioRef} autoPlay />
+
+      {showScreenPicker && (
+        <div className="dm-screen-picker-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setShowScreenPicker(false);
+        }}>
+          <div className="dm-screen-picker" role="dialog" aria-modal="true" aria-label="Wybierz ekran do udostępnienia">
+            <div className="dm-screen-picker-header">
+              <div>
+                <span className="dm-screen-picker-eyebrow">PRECORD • LIVE</span>
+                <h3>Udostępnij ekran</h3>
+                <p>Wybierz ekran lub okno, które chcesz pokazać rozmówcy.</p>
+              </div>
+              <button type="button" className="dm-screen-picker-close" onClick={() => setShowScreenPicker(false)} aria-label="Zamknij">×</button>
+            </div>
+
+            <div className="dm-screen-picker-content">
+              {loadingScreenSources ? (
+                <div className="dm-screen-picker-empty">Wyszukiwanie ekranów i okien…</div>
+              ) : screenSources.length === 0 ? (
+                <div className="dm-screen-picker-empty">Nie znaleziono żadnych ekranów ani okien.</div>
+              ) : (
+                <div className="dm-screen-picker-grid">
+                  {screenSources.map((source) => (
+                    <button
+                      type="button"
+                      key={source.id}
+                      className={`dm-screen-source-card ${selectedScreenSourceId === source.id ? "is-selected" : ""}`}
+                      onClick={() => setSelectedScreenSourceId(source.id)}
+                    >
+                      <span className="dm-screen-source-preview">
+                        {source.thumbnail ? (
+                          <img src={source.thumbnail} alt="" />
+                        ) : (
+                          <span className="dm-screen-source-placeholder">▣</span>
+                        )}
+                      </span>
+                      <span className="dm-screen-source-name">{source.name}</span>
+                      <span className="dm-screen-source-type">{source.id.startsWith("screen:") ? "EKRAN" : "OKNO"}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="dm-screen-picker-footer">
+              <span>Udostępniaj tylko to, co chcesz pokazać.</span>
+              <div>
+                <button type="button" className="dm-screen-picker-cancel" onClick={() => setShowScreenPicker(false)}>Anuluj</button>
+                <button type="button" className="dm-screen-picker-share" onClick={startScreenShare} disabled={loadingScreenSources || !selectedScreenSourceId}>Udostępnij</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 } 
@@ -2026,14 +2148,37 @@ useEffect(() => {
     .on(
       "broadcast",
       { event: "dm-call-invite" },
-      ({ payload }) => {
+      async ({ payload }) => {
         if (!payload?.from || !payload?.callId) return;
-startCallRingtone();
+
+        startCallRingtone();
+
+        // Jeśli zaproszenie nie zawiera zdjęcia, pobierz je bezpośrednio z profilu.
+        let callerName = payload.callerName || "Użytkownik";
+        let callerAvatar = payload.callerAvatar || "";
+
+        if (!callerAvatar) {
+          const { data: callerProfile, error: profileError } = await supabase
+            .from("profiles")
+            .select("display_name, username, avatar_url")
+            .eq("id", payload.from)
+            .maybeSingle();
+
+          if (profileError) {
+            console.error("Nie udało się pobrać profilu rozmówcy:", profileError);
+          } else if (callerProfile) {
+            callerAvatar = callerProfile.avatar_url || "";
+            callerName =
+              callerProfile.display_name ||
+              (callerProfile.username ? `@${callerProfile.username}` : callerName);
+          }
+        }
+
         setIncomingDMCall({
           callId: payload.callId,
           from: payload.from,
-          callerName: payload.callerName || "Użytkownik",
-          callerAvatar: payload.callerAvatar || "",
+          callerName,
+          callerAvatar,
         });
       }
     )
@@ -2375,15 +2520,16 @@ const respondToDMCall = async (accepted) => {
 
   await supabase.removeChannel(channel);
 
-  if (accepted) {
-    setActiveDMCall({
-      callId: call.callId,
-      peerId: call.from,
-      peerName: call.callerName,
-      status: "connected",
-      direction: "incoming",
-    });
-  }
+ if (accepted) {
+  setActiveDMCall({
+    callId: call.callId,
+    peerId: call.from,
+    peerName: call.callerName,
+    peerAvatar: call.callerAvatar || "",
+    status: "connected",
+    direction: "incoming",
+  });
+}
 
   setIncomingDMCall(null);
   stopCallRingtone();

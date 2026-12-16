@@ -1,4 +1,11 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  ipcMain,
+  desktopCapturer,
+} = require("electron");
 const path = require("path");
 const fs = require("fs");
 const { autoUpdater } = require("electron-updater");
@@ -17,6 +24,7 @@ let startupTimer = null;
 let updateCheckTimer = null;
 let updateInProgress = false;
 let updateDownloaded = false;
+
 // SINGLE INSTANCE — tylko jedna instancja PreCORD
 
 const gotTheLock = app.requestSingleInstanceLock();
@@ -68,7 +76,7 @@ ipcMain.on("precord:close", () => {
   }
 });
 
-
+// AKTUALIZACJE
 
 autoUpdater.logger = log;
 log.transports.file.level = "info";
@@ -102,7 +110,7 @@ function showSplash(title, progress = null) {
   const logo = `data:image/png;base64,${fs.readFileSync(logoPath).toString("base64")}`;
 
   const isDownloading = progress !== null;
-const isInstalling = title.toLowerCase().includes("instalowanie");
+  const isInstalling = title.toLowerCase().includes("instalowanie");
 
   const html = `
     <!DOCTYPE html>
@@ -203,10 +211,10 @@ const isInstalling = title.toLowerCase().includes("instalowanie");
 
         <div class="subtitle">
           ${isDownloading
-  ? "Trwa pobieranie aktualizacji. Nie wyłączaj aplikacji."
-  : isInstalling
-    ? "Trwa instalowanie nowej wersji. Nie wyłączaj aplikacji."
-    : "Przygotowywanie aplikacji..."}
+            ? "Trwa pobieranie aktualizacji. Nie wyłączaj aplikacji."
+            : isInstalling
+              ? "Trwa instalowanie nowej wersji. Nie wyłączaj aplikacji."
+              : "Przygotowywanie aplikacji..."}
         </div>
 
         ${isDownloading ? `
@@ -266,7 +274,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
-        minWidth: 900,
+    minWidth: 900,
     minHeight: 600,
     frame: false,
     autoHideMenuBar: true,
@@ -415,49 +423,66 @@ autoUpdater.on("error", (error) => {
 
 if (gotTheLock) {
   app.whenReady().then(() => {
-  app.setAppUserModelId("com.precord.desktop");
+    app.setAppUserModelId("com.precord.desktop");
 
-  showSplash("Uruchamianie PreCORD...");
+    // Lista ekranów i okien dla własnego selektora PreCORD.
+    ipcMain.handle("precord:get-screen-sources", async () => {
+      const sources = await desktopCapturer.getSources({
+        types: ["screen", "window"],
+        thumbnailSize: { width: 480, height: 270 },
+        fetchWindowIcons: true,
+      });
 
-  createWindow();
-  createTray();
-
-  if (app.isPackaged) {
-    autoUpdater.checkForUpdates().catch((error) => {
-      log.error("Nie udało się sprawdzić aktualizacji:", error);
-
-      updateCheckFinished = true;
-      finishStartup();
+      return sources.map((source) => ({
+        id: source.id,
+        name: source.name,
+        thumbnail: source.thumbnail?.isEmpty()
+          ? ""
+          : source.thumbnail.toDataURL(),
+      }));
     });
 
-    updateCheckTimer = setTimeout(() => {
-      if (!updateCheckFinished && !updateInProgress) {
-        log.warn("Przekroczono czas sprawdzania aktualizacji.");
+    showSplash("Uruchamianie PreCORD...");
+
+    createWindow();
+    createTray();
+
+    if (app.isPackaged) {
+      autoUpdater.checkForUpdates().catch((error) => {
+        log.error("Nie udało się sprawdzić aktualizacji:", error);
 
         updateCheckFinished = true;
         finishStartup();
-      }
-    }, 15000);
-  } else {
-    updateCheckFinished = true;
-    finishStartup();
-  }
+      });
 
-  app.on("activate", () => {
-    if (!mainWindow) {
-      createWindow();
+      updateCheckTimer = setTimeout(() => {
+        if (!updateCheckFinished && !updateInProgress) {
+          log.warn("Przekroczono czas sprawdzania aktualizacji.");
+
+          updateCheckFinished = true;
+          finishStartup();
+        }
+      }, 15000);
     } else {
-      mainWindow.show();
-      mainWindow.focus();
+      updateCheckFinished = true;
+      finishStartup();
     }
+
+    app.on("activate", () => {
+      if (!mainWindow) {
+        createWindow();
+      } else {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
   });
-});
 
-app.on("before-quit", () => {
-  isQuitting = true;
-});
+  app.on("before-quit", () => {
+    isQuitting = true;
+  });
 
-app.on("window-all-closed", () => {
-  // PreCORD pozostaje w zasobniku systemowym.
-});
+  app.on("window-all-closed", () => {
+    // PreCORD pozostaje w zasobniku systemowym.
+  });
 }
