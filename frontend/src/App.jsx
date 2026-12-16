@@ -156,10 +156,14 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
   const [deafened, setDeafened] = useState(false);
   const [participants, setParticipants] = useState([]);
   const [remoteStreams, setRemoteStreams] = useState({});
+  const [remoteVideoStreams, setRemoteVideoStreams] = useState({});
+  const [screenStream, setScreenStream] = useState(null);
   const [voiceError, setVoiceError] = useState("");
   const peersRef = useRef({});
+  const screenSendersRef = useRef({});
   const channelRef = useRef(null);
   const localStreamRef = useRef(null);
+  const screenStreamRef = useRef(null);
   const audioRefs = useRef({});
 
   useEffect(() => {
@@ -179,12 +183,27 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
       const peer = new RTCPeerConnection(peerConfig);
       peersRef.current[peerId] = peer;
       (localStreamRef.current?.getTracks() || []).forEach((track) => peer.addTrack(track, localStreamRef.current));
+      const videoTransceiver = peer.addTransceiver("video", { direction: "sendrecv" });
+      screenSendersRef.current[peerId] = videoTransceiver.sender;
+      if (screenStreamRef.current?.getVideoTracks?.()[0]) {
+        videoTransceiver.sender.replaceTrack(screenStreamRef.current.getVideoTracks()[0]).catch(console.error);
+      }
       peer.onicecandidate = (event) => {
         if (event.candidate) sendSignal({ to: peerId, kind: "candidate", candidate: event.candidate });
       };
       peer.ontrack = (event) => {
-        const stream = event.streams?.[0];
-        if (stream) setRemoteStreams((previous) => ({ ...previous, [peerId]: stream }));
+        if (event.track.kind === "video") {
+          const stream = event.streams?.[0] || new MediaStream([event.track]);
+          setRemoteVideoStreams((previous) => ({ ...previous, [peerId]: stream }));
+          event.track.onended = () => setRemoteVideoStreams((previous) => {
+            const next = { ...previous };
+            delete next[peerId];
+            return next;
+          });
+          return;
+        }
+        const stream = event.streams?.[0] || new MediaStream([event.track]);
+        setRemoteStreams((previous) => ({ ...previous, [peerId]: stream }));
       };
       peer.onconnectionstatechange = () => {
         if (["failed", "closed", "disconnected"].includes(peer.connectionState)) {
@@ -193,6 +212,12 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
             delete next[peerId];
             return next;
           });
+          setRemoteVideoStreams((previous) => {
+            const next = { ...previous };
+            delete next[peerId];
+            return next;
+          });
+          delete screenSendersRef.current[peerId];
           if (peer.connectionState !== "disconnected") {
             peer.close();
             delete peersRef.current[peerId];
@@ -241,6 +266,12 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
           delete next[peerId];
           return next;
         });
+        setRemoteVideoStreams((previous) => {
+          const next = { ...previous };
+          delete next[peerId];
+          return next;
+        });
+        delete screenSendersRef.current[peerId];
       })
       .on("broadcast", { event: "voice-signal" }, async ({ payload }) => {
         if (!payload || payload.to !== userId || !payload.from) return;
@@ -286,6 +317,9 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
       peersRef.current = {};
       localStreamRef.current?.getTracks().forEach((track) => track.stop());
       localStreamRef.current = null;
+      screenStreamRef.current?.getTracks().forEach((track) => track.stop());
+      screenStreamRef.current = null;
+      screenSendersRef.current = {};
       supabase.removeChannel(channel);
       onParticipantsChange?.([]);
     };
@@ -308,6 +342,35 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
   useEffect(() => {
     (localStreamRef.current?.getAudioTracks() || []).forEach((track) => { track.enabled = !muted; });
   }, [muted, joined]);
+
+  const stopScreenShare = async () => {
+    const stream = screenStreamRef.current;
+    if (!stream) return;
+    screenStreamRef.current = null;
+    await Promise.all(Object.values(screenSendersRef.current).map((sender) => sender.replaceTrack(null).catch(() => {})));
+    stream.getTracks().forEach((track) => track.stop());
+    setScreenStream(null);
+  };
+
+  const startScreenShare = async () => {
+    try {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        setVoiceError("Udostępnianie ekranu nie jest obsługiwane w tej wersji aplikacji.");
+        return;
+      }
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false });
+      const track = stream.getVideoTracks()[0];
+      if (!track) return;
+      screenStreamRef.current = stream;
+      setScreenStream(stream);
+      await Promise.all(Object.values(screenSendersRef.current).map((sender) => sender.replaceTrack(track)));
+      track.onended = () => { stopScreenShare(); };
+      setVoiceError("");
+    } catch (error) {
+      if (error.name !== "NotAllowedError") console.error("Screen share error:", error);
+      if (error.name !== "NotAllowedError") setVoiceError("Nie udało się rozpocząć udostępniania ekranu.");
+    }
+  };
 
   return (
     <div className="voice-room-panel">
@@ -333,9 +396,16 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
           {participants.length === 0 && <p>Oczekiwanie na uczestników…</p>}
         </div>
       )}
+      {(screenStream || Object.keys(remoteVideoStreams).length > 0) && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12, margin: "14px 0" }}>
+          {screenStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>Twój ekran — LIVE</div><video autoPlay muted playsInline ref={(node) => { if (node) node.srcObject = screenStream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
+          {Object.entries(remoteVideoStreams).map(([id, stream]) => <div key={id} style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>{participants.find((person) => person.id === id)?.name || "Użytkownik"} — LIVE</div><video autoPlay playsInline ref={(node) => { if (node) node.srcObject = stream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>)}
+        </div>
+      )}
       <div className="voice-controls">
         <button type="button" className={muted ? "is-active" : ""} title={muted ? "Włącz mikrofon" : "Wycisz mikrofon"} onClick={() => setMuted((value) => !value)}>{muted ? <MicOff size={19} /> : <Mic size={19} />}</button>
         <button type="button" className={deafened ? "is-active" : ""} title={deafened ? "Włącz dźwięk" : "Wyłącz dźwięk"} onClick={() => setDeafened((value) => !value)}>{deafened ? <VolumeX size={19} /> : <Headphones size={19} />}</button>
+        <button type="button" className={screenStream ? "is-active" : ""} title={screenStream ? "Zatrzymaj transmisję" : "Udostępnij ekran"} onClick={screenStream ? stopScreenShare : startScreenShare}>{screenStream ? "■ Zatrzymaj stream" : "▣ Udostępnij ekran"}</button>
         <button type="button" className="voice-leave-button" title="Rozłącz" onClick={onLeave}><PhoneOff size={19} /> Rozłącz</button>
       </div>
       {Object.keys(remoteStreams).map((id) => <audio key={id} autoPlay ref={(node) => { audioRefs.current[id] = node; }} />)}
@@ -349,10 +419,14 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [remoteStream, setRemoteStream] = useState(null);
+  const [remoteVideoStream, setRemoteVideoStream] = useState(null);
+  const [screenStream, setScreenStream] = useState(null);
 
   const peerRef = useRef(null);
   const channelRef = useRef(null);
   const localStreamRef = useRef(null);
+  const screenStreamRef = useRef(null);
+  const videoSenderRef = useRef(null);
   const audioRef = useRef(null);
 
   useEffect(() => {
@@ -401,6 +475,7 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
     });
 
     peerRef.current = peer;
+    videoSenderRef.current = peer.addTransceiver("video", { direction: "sendrecv" }).sender;
 
     const flushCandidates = async () => {
       for (const candidate of pendingCandidates) {
@@ -445,8 +520,12 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
     };
 
     peer.ontrack = (event) => {
-      if (event.streams?.[0]) {
-        setRemoteStream(event.streams[0]);
+      const stream = event.streams?.[0] || new MediaStream([event.track]);
+      if (event.track.kind === "video") {
+        setRemoteVideoStream(stream);
+        event.track.onended = () => setRemoteVideoStream(null);
+      } else {
+        setRemoteStream(stream);
       }
     };
 
@@ -604,6 +683,9 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
         .forEach((track) => track.stop());
 
       localStreamRef.current = null;
+      screenStreamRef.current?.getTracks().forEach((track) => track.stop());
+      screenStreamRef.current = null;
+      videoSenderRef.current = null;
 
       supabase.removeChannel(channel);
       channelRef.current = null;
@@ -625,6 +707,37 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
       audioRef.current.play?.().catch(() => {});
     }
   }, [remoteStream, deafened]);
+
+  const stopScreenShare = async () => {
+    const stream = screenStreamRef.current;
+    if (!stream) return;
+    screenStreamRef.current = null;
+    await videoSenderRef.current?.replaceTrack(null).catch(() => {});
+    stream.getTracks().forEach((track) => track.stop());
+    setScreenStream(null);
+  };
+
+  const startScreenShare = async () => {
+    try {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        setError("Udostępnianie ekranu nie jest obsługiwane w tej wersji aplikacji.");
+        return;
+      }
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false });
+      const track = stream.getVideoTracks()[0];
+      if (!track) return;
+      screenStreamRef.current = stream;
+      setScreenStream(stream);
+      await videoSenderRef.current?.replaceTrack(track);
+      track.onended = () => { stopScreenShare(); };
+      setError("");
+    } catch (shareError) {
+      if (shareError.name !== "NotAllowedError") {
+        console.error("DM screen share error:", shareError);
+        setError("Nie udało się rozpocząć udostępniania ekranu.");
+      }
+    }
+  };
 
   const leaveCall = () => {
     onLeave?.();
@@ -668,6 +781,12 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
         </span>
       </div>
 
+      {(screenStream || remoteVideoStream) && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12, margin: "14px 0" }}>
+          {screenStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>Twój ekran — LIVE</div><video autoPlay muted playsInline ref={(node) => { if (node) node.srcObject = screenStream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
+          {remoteVideoStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>{call.peerName || "Znajomy"} — LIVE</div><video autoPlay playsInline ref={(node) => { if (node) node.srcObject = remoteVideoStream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
+        </div>
+      )}
       <div className="voice-controls">
         <button
           type="button"
@@ -691,6 +810,14 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
           )}
         </button>
 
+        <button
+          type="button"
+          className={screenStream ? "is-active" : ""}
+          onClick={screenStream ? stopScreenShare : startScreenShare}
+          title={screenStream ? "Zatrzymaj transmisję" : "Udostępnij ekran"}
+        >
+          {screenStream ? "■ Zatrzymaj stream" : "▣ Udostępnij ekran"}
+        </button>
         <button
           type="button"
           className="voice-leave-button"
@@ -2087,6 +2214,87 @@ const toggleDMGroup = (groupId) => {
   const [receivedFriendRequests, setReceivedFriendRequests] = useState(
     () => loadStoredArray("precord_received_friend_requests")
   );
+
+  useEffect(() => {
+  const userId = session?.user?.id;
+
+  if (!userId) {
+    setReceivedFriendRequests([]);
+    return;
+  }
+
+  let cancelled = false;
+
+  async function loadReceivedFriendRequests() {
+    const { data: requests, error } = await supabase
+      .from("friend_requests")
+      .select("id, sender_id, created_at")
+      .eq("receiver_id", userId)
+      .eq("status", "pending")
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      console.error("Błąd pobierania zaproszeń:", error);
+      return;
+    }
+
+    if (!requests?.length) {
+      if (!cancelled) setReceivedFriendRequests([]);
+      return;
+    }
+
+    const senderIds = requests.map((request) => request.sender_id);
+
+    const { data: profiles, error: profilesError } = await supabase
+      .from("profiles")
+      .select("id, username, display_name")
+      .in("id", senderIds);
+
+    if (profilesError) {
+      console.error("Błąd pobierania profili nadawców:", profilesError);
+      return;
+    }
+
+    if (cancelled) return;
+
+    const mappedRequests = requests.map((request) => {
+      const profile = profiles?.find(
+        (item) => item.id === request.sender_id
+      );
+
+      return {
+        id: request.id,
+        userId: request.sender_id,
+        tag: profile?.username || "Nieznany",
+        name: profile?.display_name || profile?.username || "Nieznany użytkownik",
+        createdAt: request.created_at,
+      };
+    });
+
+    setReceivedFriendRequests(mappedRequests);
+  }
+
+  loadReceivedFriendRequests();
+
+  const channel = supabase
+    .channel(`friend-requests-${userId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "friend_requests",
+        filter: `receiver_id=eq.${userId}`,
+      },
+      () => loadReceivedFriendRequests()
+    )
+    .subscribe();
+
+  return () => {
+    cancelled = true;
+    supabase.removeChannel(channel);
+  };
+}, [session?.user?.id]);
   const [friendsTab, setFriendsTab] = useState("friends");
   const activeDMFriend = friends.find((item) => item.tag === activeDmId);
   const startDMCall = async () => {
@@ -4967,25 +5175,7 @@ async function sendFriendRequest() {
     setFriendRequests((previous) => previous.filter((request) => request.id !== requestId));
   }
 
-  function simulateIncomingFriendRequest() {
-    const testTag = "@xpreatos";
-    if (friends.some((item) => item.tag === testTag)) {
-      setFriendRequestError("Ten testowy użytkownik jest już Twoim znajomym.");
-      return;
-    }
-    if (receivedFriendRequests.some((item) => item.tag === testTag)) {
-      setFriendRequestError("To testowe zaproszenie już oczekuje.");
-      return;
-    }
-    setReceivedFriendRequests((previous) => [
-      ...previous,
-      { id: Date.now(), tag: testTag, name: "xpreatos", createdAt: new Date().toISOString() },
-    ]);
-    setFriendRequestError("");
-    setFriendRequestMessage("Dodano testowe zaproszenie od @xpreatos!");
-  }
 
- 
 
 async function acceptFriendRequest(requestId) {
   const request = receivedFriendRequests.find(
@@ -5088,11 +5278,65 @@ async function rejectFriendRequest(requestId) {
     setDmMessageSearch("");
   }
 
-  function removeFriend(friend) {
-    if (!window.confirm(`Czy na pewno usunąć ${friend.name} ze znajomych?`)) return;
-    setFriends((previous) => previous.filter((item) => item.tag !== friend.tag));
-    setProfileViewUser(null);
+ async function removeFriend(friend) {
+  if (!window.confirm(`Czy na pewno usunąć ${friend.name} ze znajomych?`)) {
+    return;
   }
+
+  const userId = session?.user?.id;
+  const friendId = friend.userId || friend.id;
+
+  if (!userId || !friendId) {
+    console.error("Brak ID:", { userId, friend });
+    return;
+  }
+
+  const [user1_id, user2_id] = [userId, friendId].sort();
+
+  const { data, error } = await supabase
+    .from("friendships")
+    .delete()
+    .eq("user1_id", user1_id)
+    .eq("user2_id", user2_id)
+    .select();
+
+  if (error) {
+    console.error("Błąd usuwania znajomości:", error);
+    alert("Błąd Supabase podczas usuwania znajomego.");
+    return;
+  }
+
+  if (!data || data.length === 0) {
+    console.error("Supabase nie usunął żadnego rekordu.", {
+      user1_id,
+      user2_id,
+    });
+    alert("Nie usunięto znajomości. Sprawdź polityki RLS tabeli friendships.");
+    return;
+  }
+
+const { error: requestDeleteError } = await supabase
+  .from("friend_requests")
+  .delete()
+  .eq("status", "accepted")
+  .or(
+    `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`
+  );
+
+if (requestDeleteError) {
+  console.error("Błąd usuwania starego zaproszenia:", requestDeleteError);
+}
+
+
+
+  setFriends((previous) =>
+    previous.filter((item) => item.userId !== friendId)
+  );
+
+  setProfileViewUser(null);
+
+  console.log("Usunięto znajomość:", data);
+}
 
   function closeNewDMModal() {
     setNewDMOpen(false);
@@ -8207,7 +8451,7 @@ const unassignedMembers = onlineMembers.filter((member) => {
             )}
 
             <p style={{ fontSize: 12, color: "#888", margin: "0 0 16px" }}>
-              Przykład: @olek_4821. Globalne wyszukiwanie kont będzie dostępne po podłączeniu backendu.
+              Przykład: @cactokinfkiepski.
             </p>
 
             {friendRequestError && <div style={{ color: "#ff7777", background: "rgba(255,70,70,0.08)", border: "1px solid rgba(255,70,70,0.25)", borderRadius: 8, padding: 10, marginBottom: 12, fontSize: 13 }}>{friendRequestError}</div>}
@@ -8217,14 +8461,7 @@ const unassignedMembers = onlineMembers.filter((member) => {
               <UserPlus size={17} /> Wyślij zaproszenie
             </button>
 
-            <div style={{ marginTop: 16, padding: 13, border: "1px dashed rgba(255,173,70,0.4)", borderRadius: 9, background: "rgba(255,173,70,0.04)" }}>
-              <strong style={{ display: "block", fontSize: 13, marginBottom: 6 }}>Tryb testowy</strong>
-              <p style={{ fontSize: 12, color: "#999", margin: "0 0 10px" }}>Dodaj przykładowe zaproszenie, aby przetestować akceptowanie i odrzucanie.</p>
-              <button type="button" onClick={simulateIncomingFriendRequest} style={{ width: "100%", padding: 10, border: "1px solid rgba(255,173,70,0.4)", borderRadius: 8, background: "rgba(255,173,70,0.1)", color: "#ffad46", fontWeight: 600, cursor: "pointer" }}>
-                <UserPlus size={15} style={{ verticalAlign: "middle", marginRight: 7 }} />
-                Symuluj otrzymane zaproszenie
-              </button>
-            </div>
+          
 
             {friendRequests.length > 0 && (
               <div style={{ marginTop: 24 }}>

@@ -6177,3 +6177,9 @@ select:focus {
   border-color: #ff4545 !important;
   box-shadow: 0 0 0 2px rgba(255, 69, 69, 0.2) !important;
 }
+
+
+.chat-input-container:focus-within {
+  border-left-color: transparent !important;
+  border-right-color: #ff4545 !important;
+}

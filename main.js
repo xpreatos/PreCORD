@@ -102,6 +102,7 @@ function showSplash(title, progress = null) {
   const logo = `data:image/png;base64,${fs.readFileSync(logoPath).toString("base64")}`;
 
   const isDownloading = progress !== null;
+const isInstalling = title.toLowerCase().includes("instalowanie");
 
   const html = `
     <!DOCTYPE html>
@@ -202,8 +203,10 @@ function showSplash(title, progress = null) {
 
         <div class="subtitle">
           ${isDownloading
-            ? "Prosimy nie wyłączać aplikacji."
-            : "Przygotowywanie aplikacji..."}
+  ? "Trwa pobieranie aktualizacji. Nie wyłączaj aplikacji."
+  : isInstalling
+    ? "Trwa instalowanie nowej wersji. Nie wyłączaj aplikacji."
+    : "Przygotowywanie aplikacji..."}
         </div>
 
         ${isDownloading ? `
