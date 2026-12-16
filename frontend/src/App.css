@@ -412,9 +412,18 @@ button {
   gap: 12px;
   padding: 0 17px;
   margin: 0 20px 18px;
-  border: 1px solid #333;
+  border: 1px solid #444;
   border-radius: 12px;
   background: #202020;
+  transition: border-color .2s, box-shadow .2s, background .2s;
+}
+
+.message-input-area:focus-within {
+  border-color: #ff7045;
+  background: #242020;
+  box-shadow:
+    0 0 0 1px rgba(255, 100, 60, .15),
+    0 0 15px rgba(255, 69, 69, .18);
 }
 
 .message-input-area input {
@@ -436,8 +445,11 @@ button {
 .send-button {
   display: grid;
   place-items: center;
+  border: none;
+  cursor: pointer;
   background: transparent;
   color: #999;
+  transition: color .2s, transform .2s;
 }
 
 .add-attachment:hover {
@@ -447,10 +459,10 @@ button {
 .send-button {
   width: 35px;
   height: 35px;
+  flex-shrink: 0;
   border-radius: 9px;
   background: linear-gradient(135deg, #ff4545, #ffad2e);
   color: white;
-  transition: transform .2s;
 }
 
 .send-button:hover {
@@ -6146,4 +6158,22 @@ textarea:focus-visible {
   width: 19px;
   height: 19px;
   stroke-width: 2;
+}
+
+
+/* Podświetlenie całego pola tekstowego po kliknięciu */
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none !important;
+  border-color: #ff4545 !important;
+  box-shadow: 0 0 0 2px rgba(255, 69, 69, 0.2) !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+
+/* Podświetlenie całego kontenera wpisywania wiadomości */
+.chat-input-container:focus-within {
+  border-color: #ff4545 !important;
+  box-shadow: 0 0 0 2px rgba(255, 69, 69, 0.2) !important;
 }

@@ -241,7 +241,7 @@ function finishStartup() {
   if (startupTimer) return;
 
   const elapsed = Date.now() - splashStartTime;
-  const remaining = Math.max(0, 5000 - elapsed);
+  const remaining = Math.max(0, 2000 - elapsed);
 
   startupTimer = setTimeout(() => {
     startupTimer = null;

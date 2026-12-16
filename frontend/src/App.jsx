@@ -26,7 +26,7 @@ const defaultSettings = {
   friendRequests: true,
   showOnlineStatus: true,
   compactMode: false,
-  sound: false,
+  sound: true,
   navigationPosition: "bottom",
 };
 
@@ -1861,6 +1861,34 @@ const [incomingDMCall, setIncomingDMCall] = useState(null);
 const [activeDMCall, setActiveDMCall] = useState(null);
 const [dmCallError, setDmCallError] = useState("");
 const dmCallInboxRef = useRef(null);
+const [callSoundsEnabled, setCallSoundsEnabled] = useState(true);
+const callRingtoneRef = useRef(null);
+const audioUnlockedRef = useRef(false);
+
+const startCallRingtone = async () => {
+  if (!callSoundsEnabled || callRingtoneRef.current) return;
+
+  const audio = new Audio(`${import.meta.env.BASE_URL}sounds/dzw.mp3`)
+  audio.loop = true;
+  audio.volume = 0.6;
+
+  callRingtoneRef.current = audio;
+
+  try {
+    await audio.play();
+    console.log("DZWONEK DZIAŁA");
+  } catch (error) {
+    console.error("BŁĄD DZWONKA:", error);
+  }
+};
+
+const stopCallRingtone = () => {
+  if (!callRingtoneRef.current) return;
+
+  callRingtoneRef.current.pause();
+  callRingtoneRef.current.currentTime = 0;
+  callRingtoneRef.current = null;
+};
 
 useEffect(() => {
   const userId = session?.user?.id;
@@ -1873,7 +1901,7 @@ useEffect(() => {
       { event: "dm-call-invite" },
       ({ payload }) => {
         if (!payload?.from || !payload?.callId) return;
-
+startCallRingtone();
         setIncomingDMCall({
           callId: payload.callId,
           from: payload.from,
@@ -1886,6 +1914,7 @@ useEffect(() => {
       "broadcast",
       { event: "dm-call-accepted" },
       ({ payload }) => {
+        stopCallRingtone();
         setActiveDMCall((previous) => {
           if (!previous || previous.callId !== payload?.callId) {
             return previous;
@@ -1899,6 +1928,7 @@ useEffect(() => {
       "broadcast",
       { event: "dm-call-rejected" },
       ({ payload }) => {
+        stopCallRingtone();
         setActiveDMCall((previous) =>
           previous?.callId === payload?.callId ? null : previous
         );
@@ -1910,6 +1940,7 @@ useEffect(() => {
   "broadcast",
   { event: "dm-call-ended" },
   ({ payload }) => {
+    stopCallRingtone();
     setActiveDMCall((previous) =>
       previous?.callId === payload?.callId ? null : previous
     );
@@ -1939,6 +1970,7 @@ const [newDMGroupName, setNewDMGroupName] = useState("");
 const [dmGroupAssignments, setDmGroupAssignments] = useState(
   loadDMGroupAssignments
 );
+
 
 const createDMGroup = () => {
   const name = newDMGroupName.trim();
@@ -2146,6 +2178,7 @@ const respondToDMCall = async (accepted) => {
   }
 
   setIncomingDMCall(null);
+  stopCallRingtone();
 };
 const endDMCall = async () => {
   const call = activeDMCall;
@@ -2178,10 +2211,43 @@ const endDMCall = async () => {
 };
 
   useEffect(() => {
+    const unlockAudio = async () => {
+      if (audioUnlockedRef.current) return;
+
+      try {
+        const audio = new Audio(`${import.meta.env.BASE_URL}sounds/pow.mp3`);
+        audio.volume = 0;
+        await audio.play();
+        audio.pause();
+        audio.currentTime = 0;
+
+        audioUnlockedRef.current = true;
+        console.log("AUDIO ODBLOKOWANE");
+      } catch (error) {
+        console.log("Nie udało się odblokować audio:", error);
+      }
+    };
+
+    window.addEventListener("pointerdown", unlockAudio);
+    window.addEventListener("keydown", unlockAudio);
+
+    return () => {
+      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
+    };
+  }, []);
+
+
+
+
+
+  useEffect(() => {
     if (!session?.user?.id) {
       setFriends([]);
       return;
     }
+
+  
 
     let cancelled = false;
 
@@ -2791,17 +2857,25 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
   const dmConversationsRef = useRef(dmConversations);
   dmConversationsRef.current = dmConversations;
 
-  function playNotificationSound() {
-    if (!settings.notifications || !settings.sound) return;
+function playNotificationSound() {
+  if (!settings.notifications || !settings.sound) return;
 
-    try {
-      const audio = new Audio("/pow.mp3");
-      audio.volume = 0.55;
-      audio.play().catch(() => {});
-    } catch {
-      // Audio playback can be unavailable until the browser has user input.
-    }
+  if (!audioUnlockedRef.current) {
+    console.log("Audio nie zostało jeszcze odblokowane.");
+    return;
   }
+
+  try {
+    const audio = new Audio(`${import.meta.env.BASE_URL}sounds/pow.mp3`);
+    audio.volume = 0.55;
+
+    audio.play().catch((error) => {
+      console.error("BŁĄD DŹWIĘKU WIADOMOŚCI:", error);
+    });
+  } catch (error) {
+    console.error("BŁĄD AUDIO:", error);
+  }
+}
 
   useEffect(() => {
     const userId = session?.user?.id;
@@ -2896,7 +2970,13 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
           filter: `receiver_id=eq.${userId}`,
         },
         (payload) => {
-          const message = payload.new;
+  console.log("DM REALTIME — OTRZYMANO ZDARZENIE:", payload);
+
+  const message = payload.new;
+
+  console.log("WIADOMOŚĆ:", message);
+  console.log("USER ID ODBIORCY:", userId);
+  console.log("ZNAJOMI:", friends);
           if (!message?.sender_id || message.receiver_id !== userId) return;
 
           const friend = friends.find((item) => item.userId === message.sender_id);
@@ -2943,7 +3023,10 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
             ];
           });
 
-          if (!isMuted) playNotificationSound();
+          if (!isMuted) {
+  console.log("NOWA WIADOMOŚĆ — ODTWARZAM DŹWIĘK");
+  playNotificationSound();
+}
         }
       )
       .subscribe();
@@ -6770,8 +6853,11 @@ setStatusMenuOpen(false);
                       }
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") sendDMMessage();
-                    }}
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    sendDMMessage();
+  }
+}}
                     placeholder={`Napisz do ${activeDM.name}...`}
                   />
                   <button className="send-button" onClick={sendDMMessage} title="Wyślij wiadomość"><Send size={19} /></button>
@@ -8264,8 +8350,6 @@ const unassignedMembers = onlineMembers.filter((member) => {
     }}
   >
     <option value="left">Lewo</option>
-    <option value="right">Prawo</option>
-    <option value="top">Góra</option>
     <option value="bottom">Dół</option>
   </select>
 </div>
@@ -8282,7 +8366,7 @@ const unassignedMembers = onlineMembers.filter((member) => {
               { key: "friendRequests", title: "Zaproszenia do znajomych", description: "Zezwalaj na wysyłanie zaproszeń w prototypie", icon: UserPlus },
               { key: "showOnlineStatus", title: "Pokazuj status", description: "Pozwól wyświetlać Twój status dostępności", icon: Eye },
               { key: "compactMode", title: "Kompaktowy interfejs", description: "Włącz bardziej zwartą prezentację elementów", icon: Settings },
-              { key: "sound", title: "Dźwięki", description: "Preferencja dźwięków (obsługa później)", icon: Volume2 },
+              { key: "sound", title: "Dźwięki", description: "Preferencja dźwięków", icon: Volume2 },
             ].map((item) => {
               const Icon = item.icon;
               return (
