@@ -6469,3 +6469,40 @@ select:focus {
   border-left-color: transparent !important;
   border-right-color: #ff4545 !important;
 }
+
+.status-dot.mentions {
+  background: #a78bfa;
+}
+
+.dm-message-composer-wrap {
+  position: relative;
+  margin: 0 20px 18px;
+}
+
+.dm-message-composer-wrap .message-input-area {
+  margin: 0;
+}
+
+
+/* Fioletowy status – Tylko wzmianki */
+.status-dot.mentions {
+  background: #a78bfa;
+}
+
+.profile-status-dot.mentions {
+  background: #a78bfa;
+}
+
+/* PRECORD — FIX PODWÓJNEGO OBRAMOWANIA POLA WIADOMOŚCI */
+
+.message-input-area input:focus,
+.message-input-area input:focus-visible {
+  outline: none !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.message-input-area:focus-within {
+  border: 1px solid #ff7045 !important;
+  box-shadow: 0 0 12px rgba(255, 69, 69, 0.12) !important;
+}

@@ -34,6 +34,7 @@ const statusLabels = {
   online: "Dostępny",
   away: "Zaraz wracam",
   dnd: "Nie przeszkadzać",
+  mentions: "Tylko wzmianki",
   invisible: "Offline",
   offline: "Offline",
 };
@@ -165,6 +166,8 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
   const localStreamRef = useRef(null);
   const screenStreamRef = useRef(null);
   const audioRefs = useRef({});
+  const [appVersion, setAppVersion] = useState("Ładowanie...");
+  const [latestVersion, setLatestVersion] = useState(null);
 
   useEffect(() => {
     if (!userId || !serverId || !channelName) return;
@@ -198,7 +201,7 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
           event.track.onended = () => setRemoteVideoStreams((previous) => {
             const next = { ...previous };
             delete next[peerId];
-            return next;
+            return next;  
           });
           return;
         }
@@ -961,6 +964,35 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
 
 
 export default function App() {
+  useEffect(() => {
+  if (window.precordWindow?.getVersion) {
+    window.precordWindow.getVersion()
+      .then((version) => setAppVersion(version))
+      .catch(() => setAppVersion("Nieznana"));
+  } else {
+    setAppVersion("Wersja przeglądarkowa");
+  }
+}, []);
+useEffect(() => {
+  const checkVersion = async () => {
+    try {
+      const status = await window.precordWindow?.getUpdateStatus();
+
+      if (status) {
+        setAppVersion(status.current);
+        setLatestVersion(status.latest);
+      }
+    } catch (error) {
+      console.error("Nie udało się sprawdzić wersji:", error);
+    }
+  };
+
+  checkVersion();
+
+  const interval = setInterval(checkVersion, 5000);
+
+  return () => clearInterval(interval);
+}, []);
   const [session, setSession] = useState(null);
   const [serverUnreadCounts, setServerUnreadCounts] = useState({});
   const serverUnreadStorageUserRef = useRef("");
@@ -985,6 +1017,8 @@ const [authPassword, setAuthPassword] = useState("");
 const [isRegistering, setIsRegistering] = useState(false);
 const [authError, setAuthError] = useState("");
 const [authSuccess, setAuthSuccess] = useState("");
+const [appVersion, setAppVersion] = useState(null);
+const [latestVersion, setLatestVersion] = useState(null);
 useEffect(() => {
   let isMounted = true;
 
@@ -2335,6 +2369,7 @@ const toggleDMGroup = (groupId) => {
     () => localStorage.getItem("precord_active_dm") || ""
   );
   const [dmMessage, setDmMessage] = useState("");
+  const [dmMentionQuery, setDmMentionQuery] = useState(null);
   const [dmTypingName, setDmTypingName] = useState("");
   const [dmSearchQuery, setDmSearchQuery] = useState("");
   const [dmMessageSearch, setDmMessageSearch] = useState("");
@@ -3211,8 +3246,14 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
   const dmConversationsRef = useRef(dmConversations);
   dmConversationsRef.current = dmConversations;
 
-function playNotificationSound() {
+function playNotificationSound({ mention = false } = {}) {
   if (!settings.notifications || !settings.sound) return;
+
+  // „Nie przeszkadzać” wycisza wszystkie dźwięki.
+  if (userStatus === "dnd") return;
+
+  // „Tylko wzmianki” przepuszcza wyłącznie dźwięki @wzmianek.
+  if (userStatus === "mentions" && !mention) return;
 
   if (!audioUnlockedRef.current) {
     console.log("Audio nie zostało jeszcze odblokowane.");
@@ -3220,11 +3261,13 @@ function playNotificationSound() {
   }
 
   try {
-    const audio = new Audio(`${import.meta.env.BASE_URL}sounds/pow.mp3`);
+    // Osobny dźwięk dla wzmianek @, zwykły dla pozostałych wiadomości.
+    const soundFile = mention ? "wzm.mp3" : "pow.mp3";
+    const audio = new Audio(`${import.meta.env.BASE_URL}sounds/${soundFile}`);
     audio.volume = 0.55;
 
     audio.play().catch((error) => {
-      console.error("BŁĄD DŹWIĘKU WIADOMOŚCI:", error);
+      console.error(`BŁĄD DŹWIĘKU (${soundFile}):`, error);
     });
   } catch (error) {
     console.error("BŁĄD AUDIO:", error);
@@ -3301,13 +3344,28 @@ function playNotificationSound() {
             ...previous,
             [message.server_id]: (previous[message.server_id] || 0) + 1,
           }));
-          playNotificationSound();
+
+          const mentionedUsernames =
+            (message.text || "").match(/@[a-zA-Z0-9_]+/g) || [];
+          const isMention = mentionedUsernames.some(
+            (mention) =>
+              mention.slice(1).toLowerCase() === uniqueUsername.toLowerCase()
+          );
+
+          playNotificationSound({ mention: isMention });
         }
       )
       .subscribe();
 
     return () => supabase.removeChannel(channel);
-  }, [session?.user?.id, joinedServerIdsKey, settings.notifications, settings.sound]);
+  }, [
+    session?.user?.id,
+    joinedServerIdsKey,
+    settings.notifications,
+    settings.sound,
+    userStatus,
+    uniqueUsername,
+  ]);
 
   useEffect(() => {
     const userId = session?.user?.id;
@@ -3377,16 +3435,30 @@ function playNotificationSound() {
             ];
           });
 
+          const mentionedUsernames =
+            (message.text || "").match(/@[a-zA-Z0-9_]+/g) || [];
+          const isMention = mentionedUsernames.some(
+            (mention) =>
+              mention.slice(1).toLowerCase() === uniqueUsername.toLowerCase()
+          );
+
           if (!isMuted) {
-  console.log("NOWA WIADOMOŚĆ — ODTWARZAM DŹWIĘK");
-  playNotificationSound();
-}
+            console.log("NOWA WIADOMOŚĆ — ODTWARZAM DŹWIĘK");
+            playNotificationSound({ mention: isMention });
+          }
         }
       )
       .subscribe();
 
     return () => supabase.removeChannel(channel);
-  }, [session?.user?.id, friends, settings.notifications, settings.sound]);
+  }, [
+    session?.user?.id,
+    friends,
+    settings.notifications,
+    settings.sound,
+    userStatus,
+    uniqueUsername,
+  ]);
 
   useEffect(() => {
     if (activeNavigation === "dm" || !activeServerId || !serverUnreadCounts[activeServerId]) {
@@ -3426,6 +3498,7 @@ function playNotificationSound() {
     { id: "online", name: "Dostępny", color: "#3ed58b" },
     { id: "away", name: "Zaraz wracam", color: "#e9aa38" },
     { id: "dnd", name: "Nie przeszkadzać", color: "#ff4545" },
+    { id: "mentions", name: "Tylko wzmianki", color: "#a78bfa" },
     { id: "invisible", name: "Offline", color: "#777777" },
   ];
 
@@ -3449,7 +3522,7 @@ const searchResults = Object.entries(channelMessages)
     : 0;
 
   const sortedFriends = [...friends].sort((a, b) => {
-    const order = { online: 0, away: 1, dnd: 2, invisible: 3, offline: 4 };
+    const order = { online: 0, away: 1, dnd: 2, mentions: 3, invisible: 4, offline: 5 };
     return (order[a.status || "offline"] ?? 4) - (order[b.status || "offline"] ?? 4);
   });
   const friendsAvailableForServerInvite = friends.filter(
@@ -5068,6 +5141,7 @@ if (error) {
   );
 
   setDmMessage("");
+  setDmMentionQuery(null);
   setPendingAttachment(null);
   setDmReplyTo(null);
 }
@@ -5655,21 +5729,33 @@ function renderMessageWithEmojis(text, serverId) {
 }
 
 function renderDMTextWithLinks(text) {
-  return String(text || "").split(/(https?:\/\/[^\s]+)/gi).map((part, index) => {
-    if (!/^https?:\/\//i.test(part)) return part;
+  return String(text || "")
+    .split(/(https?:\/\/[^\s]+|@[a-zA-Z0-9_]+)/gi)
+    .map((part, index) => {
+      if (/^https?:\/\//i.test(part)) {
+        return (
+          <a
+            key={`dm-link-${index}`}
+            href={part}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: "#ffbd70", overflowWrap: "anywhere" }}
+          >
+            {part}
+          </a>
+        );
+      }
 
-    return (
-      <a
-        key={`dm-link-${index}`}
-        href={part}
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{ color: "#ffbd70", overflowWrap: "anywhere" }}
-      >
-        {part}
-      </a>
-    );
-  });
+      if (/^@[a-zA-Z0-9_]+$/.test(part)) {
+        return (
+          <span key={`dm-mention-${index}`} className="precord-mention">
+            {part}
+          </span>
+        );
+      }
+
+      return part;
+    });
 }
 
 
@@ -7224,33 +7310,98 @@ setStatusMenuOpen(false);
                   <div className="typing-indicator">{dmTypingName} pisze...</div>
                 )}
 
-                
-                <div className="message-input-area">
-                  <input ref={attachmentInputRef} type="file" accept="image/*" onChange={handleAttachmentChange} style={{ display: "none" }} />
-                  <button className="add-attachment" type="button" title="Dodaj obraz" onClick={() => attachmentInputRef.current?.click()}><Plus size={22} /></button>
-                  <input
-                    value={dmMessage}
-                    onPaste={handleImagePaste}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setDmMessage(value);
-                      if (value.trim()) {
-                        sendTypingBroadcast(
-                          dmTypingChannelRef,
-                          dmTypingReadyRef,
-                          dmTypingLastSentAtRef
-                        );
-                      }
-                    }}
-                    onKeyDown={(event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    sendDMMessage();
-  }
-}}
-                    placeholder={`Napisz do ${activeDM.name}...`}
-                  />
-                  <button className="send-button" onClick={sendDMMessage} title="Wyślij wiadomość"><Send size={19} /></button>
+                <div className="message-composer-wrap dm-message-composer-wrap">
+                  {dmMentionQuery !== null &&
+                    activeDMFriend?.tag &&
+                    activeDMFriend.tag
+                      .slice(1)
+                      .toLowerCase()
+                      .startsWith(dmMentionQuery.toLowerCase()) && (
+                      <div className="mention-suggestions">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const mentionUsername = activeDMFriend.tag.slice(1);
+                            const updatedMessage = dmMessage.replace(
+                              /(?:^|\s)@[a-zA-Z0-9_]*$/,
+                              (match) =>
+                                match.replace(
+                                  /@[a-zA-Z0-9_]*$/,
+                                  `@${mentionUsername} `
+                                )
+                            );
+                            setDmMessage(updatedMessage);
+                            setDmMentionQuery(null);
+                          }}
+                        >
+                          <div className="mention-avatar">
+                            {activeDMFriend.avatar ? (
+                              <img src={activeDMFriend.avatar} alt="" />
+                            ) : (
+                              activeDMFriend.name.charAt(0).toUpperCase()
+                            )}
+                          </div>
+                          <div className="mention-user-info">
+                            <strong>{activeDMFriend.name}</strong>
+                            <span>{activeDMFriend.tag}</span>
+                          </div>
+                        </button>
+                      </div>
+                    )}
+
+                  <div className="message-input-area">
+                    <input ref={attachmentInputRef} type="file" accept="image/*" onChange={handleAttachmentChange} style={{ display: "none" }} />
+                    <button className="add-attachment" type="button" title="Dodaj obraz" onClick={() => attachmentInputRef.current?.click()}><Plus size={22} /></button>
+                    <input
+                      value={dmMessage}
+                      onPaste={handleImagePaste}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setDmMessage(value);
+                        const mentionMatch = value.match(/(?:^|\s)@([a-zA-Z0-9_]*)$/);
+                        setDmMentionQuery(mentionMatch ? mentionMatch[1] : null);
+                        if (value.trim()) {
+                          sendTypingBroadcast(
+                            dmTypingChannelRef,
+                            dmTypingReadyRef,
+                            dmTypingLastSentAtRef
+                          );
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+
+                          const canSelectMention =
+                            dmMentionQuery !== null &&
+                            activeDMFriend?.tag &&
+                            activeDMFriend.tag
+                              .slice(1)
+                              .toLowerCase()
+                              .startsWith(dmMentionQuery.toLowerCase());
+
+                          if (canSelectMention) {
+                            const mentionUsername = activeDMFriend.tag.slice(1);
+                            setDmMessage((current) =>
+                              current.replace(
+                                /(?:^|\s)@[a-zA-Z0-9_]*$/,
+                                (match) =>
+                                  match.replace(
+                                    /@[a-zA-Z0-9_]*$/,
+                                    `@${mentionUsername} `
+                                  )
+                              )
+                            );
+                            setDmMentionQuery(null);
+                          } else {
+                            sendDMMessage();
+                          }
+                        }
+                      }}
+                      placeholder={`Napisz do ${activeDM.name}...`}
+                    />
+                    <button className="send-button" onClick={sendDMMessage} title="Wyślij wiadomość"><Send size={19} /></button>
+                  </div>
                 </div>
               </>
             ) : (
@@ -8703,6 +8854,66 @@ const unassignedMembers = onlineMembers.filter((member) => {
             </button>
             <h2>Ustawienia PreCORD</h2>
             <p>Dostosuj działanie aplikacji do swoich potrzeb.</p>
+            <div style={{
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  padding: "14px 0",
+  marginBottom: 8,
+  borderBottom: "1px solid #333"
+}}>
+  <div>
+    <strong style={{
+      display: "block",
+      fontSize: 14,
+      marginBottom: 5
+    }}>
+      Wersja PreCORD
+    </strong>
+
+    <span style={{
+      color: "#888",
+      fontSize: 12
+    }}>
+      Aktualnie używana wersja aplikacji.
+    </span>
+  </div>
+
+<div style={{
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "flex-end",
+  gap: 5
+}}>
+  <span style={{
+    color: "#ffad46",
+    fontSize: 13,
+    fontWeight: 700,
+    background: "rgba(255,173,70,0.10)",
+    padding: "6px 11px",
+    borderRadius: 7
+  }}>
+    v{appVersion}
+  </span>
+
+  <span style={{
+    fontSize: 11,
+    fontWeight: 600,
+    color:
+      latestVersion === null
+        ? "#888"
+        : latestVersion === appVersion
+          ? "#65d68a"
+          : "#ffad46"
+  }}>
+    {latestVersion === null
+      ? "Sprawdzanie aktualizacji..."
+      : latestVersion === appVersion
+        ? "Najnowsza"
+        : `Nowsza wersja: ${latestVersion}`}
+  </span>
+</div>
+</div>
 
 <div style={{ padding: "15px 0", borderBottom: "1px solid #333" }}>
   <strong style={{ display: "block", fontSize: 14, marginBottom: 5 }}>

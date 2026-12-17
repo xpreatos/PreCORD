@@ -24,6 +24,7 @@ let startupTimer = null;
 let updateCheckTimer = null;
 let updateInProgress = false;
 let updateDownloaded = false;
+let availableUpdateVersion = null;
 
 // SINGLE INSTANCE — tylko jedna instancja PreCORD
 
@@ -50,6 +51,19 @@ if (!gotTheLock) {
     mainWindow.focus();
   });
 }
+
+ipcMain.handle("precord:get-version", () => {
+  return app.getVersion();
+});
+
+ipcMain.handle("precord:get-update-status", () => {
+  return {
+    current: app.getVersion(),
+    latest: availableUpdateVersion,
+  };
+});
+
+
 
 ipcMain.on("precord:minimize", () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -79,6 +93,8 @@ ipcMain.on("precord:close", () => {
 // AKTUALIZACJE
 
 autoUpdater.logger = log;
+autoUpdater.autoDownload = true;
+autoUpdater.autoInstallOnAppQuit = true;
 log.transports.file.level = "info";
 
 log.info("PreCORD został uruchomiony.");
@@ -362,16 +378,20 @@ autoUpdater.on("checking-for-update", () => {
 });
 
 autoUpdater.on("update-available", (info) => {
+  availableUpdateVersion = info.version;
   log.info("Znaleziono aktualizację:", info.version);
+  availableUpdateVersion = app.getVersion();
 
   updateInProgress = true;
 
-  if (startupTimer) {
-    clearTimeout(startupTimer);
-    startupTimer = null;
-  }
+  if (!startupFinished) {
+    if (startupTimer) {
+      clearTimeout(startupTimer);
+      startupTimer = null;
+    }
 
-  showSplash(`Znaleziono wersję ${info.version}...`);
+    showSplash(`Znaleziono wersję ${info.version}...`);
+  }
 });
 
 autoUpdater.on("update-not-available", () => {
@@ -418,6 +438,25 @@ autoUpdater.on("error", (error) => {
     finishStartup();
   }
 });
+
+// AUTOMATYCZNE SPRAWDZANIE AKTUALIZACJI CO 3 MINUTY
+
+function startPeriodicUpdateChecks() {
+  setInterval(async () => {
+    if (!app.isPackaged) return;
+    if (updateInProgress || updateDownloaded) return;
+
+    log.info("Automatyczne sprawdzanie aktualizacji...");
+
+    try {
+      await autoUpdater.checkForUpdates();
+    } catch (error) {
+      log.error("Błąd automatycznego sprawdzania aktualizacji:", error);
+    }
+  }, 3 * 60 * 1000);
+}
+
+
 
 // URUCHAMIANIE
 
@@ -467,6 +506,10 @@ if (gotTheLock) {
       updateCheckFinished = true;
       finishStartup();
     }
+
+    if (app.isPackaged) {
+  startPeriodicUpdateChecks();
+}
 
     app.on("activate", () => {
       if (!mainWindow) {
