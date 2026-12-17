@@ -462,6 +462,12 @@ function startPeriodicUpdateChecks() {
 
 if (gotTheLock) {
   app.whenReady().then(() => {
+    if (app.isPackaged) {
+  app.setLoginItemSettings({
+    openAtLogin: true,
+    openAsHidden: true,
+  });
+}
     app.setAppUserModelId("com.precord.desktop");
 
     // Lista ekranów i okien dla własnego selektora PreCORD.

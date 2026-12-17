@@ -1520,6 +1520,8 @@ memberRoles: memberRolesByServer[item.id] || {},
   const [activeNavigation, setActiveNavigation] = useState(
     () => localStorage.getItem("precord_active_navigation") || "precord"
   );
+  // MOBILNA NAWIGACJA
+const [mobileTab, setMobileTab] = useState("messages");
   const activeNavigationRef = useRef(activeNavigation);
   activeNavigationRef.current = activeNavigation;
   const activeServerIdRef = useRef(activeServerId);
@@ -3641,17 +3643,31 @@ useEffect(() => {
     }
   }, [avatar]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem("precord_dm_conversations", JSON.stringify(dmConversations));
-    } catch {
-      showToast("Nie udało się zapisać rozmów prywatnych.", "error");
-    }
-  }, [dmConversations]);
 
-  useEffect(() => {
-  localStorage.setItem("precord_dm_groups", JSON.stringify(dmGroups));
+useEffect(() => {
+  try {
+    localStorage.setItem(
+      "precord_dm_conversations",
+      JSON.stringify(dmConversations)
+    );
+  } catch (error) {
+    console.error("Błąd zapisu rozmów prywatnych:", error);
+    showToast("Nie udało się zapisać rozmów prywatnych.", "error");
+  }
+}, [dmConversations]);
+
+useEffect(() => {
+  try {
+    localStorage.setItem(
+      "precord_dm_groups",
+      JSON.stringify(dmGroups)
+    );
+  } catch (error) {
+    console.error("Błąd zapisu grup DM:", error);
+    showToast("Nie udało się zapisać grup prywatnych.", "error");
+  }
 }, [dmGroups]);
+
 
 useEffect(() => {
   localStorage.setItem(
@@ -6267,7 +6283,7 @@ if (!session) {
 
 
   return (
-        <div className={`app navigation-${settings.navigationPosition || "bottom"} ${settings.compactMode ? "compact-mode" : ""}`}>
+        <div className={`app navigation-${settings.navigationPosition || "bottom"} ${settings.compactMode ? "compact-mode" : ""} mobile-tab-${mobileTab}`}>
         {incomingDMCall && (
   <div className="dm-incoming-call-overlay">
     <div className="dm-incoming-call">
@@ -6582,7 +6598,117 @@ setStatusMenuOpen(false);
           </div>
         </div>
       </header>
+{/* MOBILNY EKRAN SERWERÓW */}
+{mobileTab === "servers" && (
+  <section className="mobile-server-screen">
+    <div className="mobile-screen-heading">
+      <div>
+        <span>PRECORD</span>
+        <h2>Serwery</h2>
+      </div>
 
+      <button
+        type="button"
+        onClick={() => {
+          setNewServerName("");
+          setNewServerDescription("");
+          setNewServerIcon(DEFAULT_LOGO);
+          setCreateServerOpen(true);
+        }}
+      >
+        <Plus size={20} />
+      </button>
+    </div>
+
+    <div className="mobile-server-list">
+      {servers.length === 0 ? (
+        <p>Nie należysz jeszcze do żadnego serwera.</p>
+      ) : (
+        servers.map((server) => (
+          <button
+            type="button"
+            key={server.id}
+            className={`mobile-server-item ${activeServerId === server.id ? "active" : ""}`}
+            onClick={() => switchServer(server)}
+          >
+            <img src={server.icon || DEFAULT_LOGO} alt="" />
+            <span>{server.name}</span>
+            {activeServerId === server.id && <Check size={17} />}
+          </button>
+        ))
+      )}
+    </div>
+
+    {activeServer && (
+      <div className="mobile-channel-section">
+        <div className="mobile-channel-heading">
+          <span>KANAŁY — {activeServer.name}</span>
+        </div>
+
+        {Array.from(new Set([
+          ...(activeServer.channels || []),
+          ...databaseChannels
+            .filter((channel) => !String(channel.name || "").startsWith("voice:"))
+            .map((channel) => channel.name)
+        ])).map((channel) => (
+          <button
+            type="button"
+            key={channel}
+            className={`mobile-channel-item ${activeChannel === channel ? "active" : ""}`}
+            onClick={() => {
+              setActiveChannel(channel);
+              setActiveNavigation("precord");
+              setMobileTab("server-chat");
+            }}
+          >
+            <Hash size={17} />
+            <span>{channel}</span>
+            {activeChannel === channel && <Check size={16} />}
+          </button>
+        ))}
+      </div>
+    )}
+  </section>
+)}
+
+{/* MOBILNY PROFIL */}
+{mobileTab === "profile" && (
+  <section className="mobile-profile-screen">
+    <div className="mobile-profile-card">
+      <div className="mobile-profile-avatar">
+        {avatar ? (
+          <img src={avatar} alt="Avatar" />
+        ) : (
+          <span>{username.charAt(0).toUpperCase()}</span>
+        )}
+        <span className={`profile-status-dot ${userStatus}`} />
+      </div>
+
+      <h2>{username}</h2>
+      <span className="mobile-profile-tag">{userTag}</span>
+
+      {profileDescription && (
+        <p>{profileDescription}</p>
+      )}
+
+      <button
+        type="button"
+        onClick={openEditProfile}
+      >
+        <Pencil size={17} />
+        Edytuj profil
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setSettingsOpen(true)}
+      >
+        <Settings size={17} />
+        Ustawienia
+      </button>
+    </div>
+  </section>
+)}
       {activeNavigation === "dm" ? (
         <main className="main-layout">
           <aside className="channels-panel dm-sidebar">
@@ -10886,7 +11012,57 @@ localStorage.setItem("precord_avatar", newAvatar || "");
     <Plus size={23} />
   </button>
 </footer>
+{/* MOBILNA NAWIGACJA */}
+<nav className="mobile-bottom-nav">
 
+  <button
+    type="button"
+    className={mobileTab === "messages" ? "active" : ""}
+    onClick={() => {
+      setActiveNavigation("dm");
+      setMobileTab("messages");
+    }}
+  >
+    <MessageCircle size={21} />
+    <span>Wiadomości</span>
+    {notificationCount > 0 && (
+      <i className="mobile-nav-indicator" />
+    )}
+  </button>
+
+  <button
+    type="button"
+    className={mobileTab === "servers" || mobileTab === "server-chat" ? "active" : ""}
+    onClick={() => {
+      setMobileTab("servers");
+    }}
+  >
+    <Folder size={21} />
+    <span>Serwery</span>
+  </button>
+
+  <button
+    type="button"
+    className={mobileTab === "friends" ? "active" : ""}
+    onClick={() => {
+      setActiveNavigation("dm");
+      setMobileTab("friends");
+    }}
+  >
+    <Users size={21} />
+    <span>Znajomi</span>
+  </button>
+
+  <button
+    type="button"
+    className={mobileTab === "profile" ? "active" : ""}
+    onClick={() => setMobileTab("profile")}
+  >
+    <UserRound size={21} />
+    <span>Profil</span>
+  </button>
+
+</nav>
 {kickConfirmMember && (
   <div
     className="modal-overlay"

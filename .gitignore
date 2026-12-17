@@ -8,3 +8,4 @@ dist/
 !.env.example
 # Electron build
 release/
+/frontend/android
