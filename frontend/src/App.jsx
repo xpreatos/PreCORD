@@ -3646,9 +3646,16 @@ useEffect(() => {
 
 useEffect(() => {
   try {
+    const conversationsToSave = dmConversations.map(
+      ({ messages, ...conversation }) => ({
+        ...conversation,
+        messages: [],
+      })
+    );
+
     localStorage.setItem(
       "precord_dm_conversations",
-      JSON.stringify(dmConversations)
+      JSON.stringify(conversationsToSave)
     );
   } catch (error) {
     console.error("Błąd zapisu rozmów prywatnych:", error);
