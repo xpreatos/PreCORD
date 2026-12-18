@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import {
   Settings, Copy, Plus, Hash, Send, Bell, Users, MessageCircle,
   Pencil, Trash2, Search, Smile, X, UserPlus, Clock, Check,
-  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,FolderInput,Folder, Mic, MicOff, Headphones, PhoneOff, Phone,
+  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,FolderInput,Folder, Mic, MicOff, Headphones, PhoneOff, Phone,Monitor,Square
 } from "lucide-react";
 import "./App.css";
 import { MailCheck } from "lucide-react";
