@@ -9529,7 +9529,6 @@ const unassignedMembers = onlineMembers.filter((member) => {
               { key: "friendRequests", title: "Zaproszenia do znajomych", description: "Zezwalaj na wysyłanie zaproszeń w prototypie", icon: UserPlus },
               { key: "showOnlineStatus", title: "Pokazuj status", description: "Pozwól wyświetlać Twój status dostępności", icon: Eye },
               { key: "compactMode", title: "Kompaktowy interfejs", description: "Włącz bardziej zwartą prezentację elementów", icon: Settings },
-              { key: "sound", title: "Dźwięki", description: "Preferencja dźwięków", icon: Volume2 },
             ].map((item) => {
               const Icon = item.icon;
               return (
@@ -9685,7 +9684,7 @@ uploadAvatar(file).then((url) => {
                 checked={shareActivity}
                 onChange={(event) => setShareActivity(event.target.checked)}
               />
-              Pokazuj innym, w co gram (gdy wykrywanie aktywności będzie dostępne)
+              Pokazuj innym, w co gram
             </label>
 
             <div className="modal-actions">
