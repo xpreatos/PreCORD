@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import {
   Settings, Copy, Plus, Hash, Send, Bell, Users, MessageCircle,
   Pencil, Trash2, Search, Smile, X, UserPlus, Clock, Check,
-  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,FolderInput,Folder, Mic, MicOff, Headphones, PhoneOff, Phone,Monitor,Square
+  UserRound, Volume2, VolumeX, Eye, EyeOff, CheckCheck, Reply, Paperclip, FolderPlus, Shield,FolderInput,Folder, Mic, MicOff, Headphones, PhoneOff, Phone,Monitor,Square, Pin, Keyboard
 } from "lucide-react";
 import "./App.css";
 import { MailCheck } from "lucide-react";
@@ -964,6 +964,13 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
 
 
 export default function App() {
+  useEffect(() => {
+  const interval = setInterval(() => {
+    setPresenceTick((previous) => previous + 1);
+  }, 10000);
+
+  return () => clearInterval(interval);
+}, []);
   useEffect(() => {
   if (window.precordWindow?.getVersion) {
     window.precordWindow.getVersion()
@@ -1956,6 +1963,43 @@ const [avatar, setAvatar] = useState(
 const [userStatus, setUserStatus] = useState(
   () => localStorage.getItem("precord_status") || "online"
 );
+const [customStatus, setCustomStatus] = useState(
+  () => localStorage.getItem("precord_custom_status") || ""
+);
+const [shareActivity, setShareActivity] = useState(
+  () => localStorage.getItem("precord_share_activity") !== "false"
+);
+const [activityText, setActivityText] = useState("");
+const [activityImage, setActivityImage] = useState("");
+// AKTYWNOŚĆ GIER — ELECTRON
+useEffect(() => {
+  if (!session?.user?.id || !profileLoaded || !shareActivity) return;
+
+  if (!window.precordDesktop) return;
+
+const handleGameActivity = (activity) => {
+  const newActivity = activity?.name
+    ? `🎮 Gra w ${activity.name}`
+    : "";
+
+  setActivityText(newActivity);
+  setActivityImage(activity?.image || "");
+};
+
+  // Nasłuchiwanie zmian aktywności
+  window.precordDesktop.onGameActivityChanged(handleGameActivity);
+
+  // Pobranie aktualnie wykrytej gry
+  window.precordDesktop.getGameActivity()
+    .then(handleGameActivity)
+    .catch((error) => {
+      console.error("Błąd pobierania aktywności gry:", error);
+    });
+
+  return () => {
+    window.precordDesktop.removeGameActivityListener();
+  };
+}, [session?.user?.id, profileLoaded, shareActivity]);
 const [permissionMessage, setPermissionMessage] = useState("");
 const [toast, setToast] = useState(null);
 
@@ -1997,7 +2041,7 @@ useEffect(() => {
   async function loadProfile() {
     const { data, error } = await supabase
       .from("profiles")
-      .select("username, display_name, description, avatar_url, status")
+      .select("username, display_name, description, avatar_url, status, custom_status, share_activity, activity_text, activity_image")
       .eq("id", session.user.id)
       .maybeSingle();
 
@@ -2017,6 +2061,9 @@ useEffect(() => {
     setProfileDescription(data.description || "");
     setAvatar(data.avatar_url || "");
     setUserStatus(data.status || "online");
+    setCustomStatus(data.custom_status || "");
+    setShareActivity(data.share_activity !== false);
+    setActivityImage(data.activity_image || "");
     setProfileLoaded(true);
   }
 
@@ -2029,7 +2076,7 @@ useEffect(() => {
   async function loadDatabaseMembers() {
     const { data, error } = await supabase
       .from("profiles")
-      .select("id, username, display_name, avatar_url, status");
+      .select("id, username, display_name, description, avatar_url, status, custom_status, share_activity, activity_text, activity_image, last_seen");
 
     if (error) {
       console.error("Błąd pobierania członków:", error);
@@ -2043,6 +2090,12 @@ useEffect(() => {
         name: profile.display_name || (profile.username ? `@${profile.username}` : "Nowy użytkownik"),
         uniqueUsername: profile.username || "",
         avatar: profile.avatar_url || "",
+        description: profile.description || "",
+        customStatus: profile.custom_status || "",
+        shareActivity: profile.share_activity !== false,
+        activityText: profile.activity_text || "",
+        activityImage: profile.activity_image || "",
+        lastSeen: profile.last_seen || null,
         status: profile.status || "offline",
       }))
     );
@@ -2074,6 +2127,12 @@ useEffect(() => {
           name: profile.display_name || (profile.username ? `@${profile.username}` : "Nowy użytkownik"),
           uniqueUsername: profile.username || "",
           avatar: profile.avatar_url || "",
+          description: profile.description || "",
+          customStatus: profile.custom_status || "",
+          shareActivity: profile.share_activity !== false,
+          activityText: profile.activity_text || "",
+          activityImage: profile.activity_image || "",
+          lastSeen: profile.last_seen || null,
           status: profile.status || "offline",
         };
 
@@ -2107,7 +2166,13 @@ const currentUser = {
   name: username,
   uniqueUsername: uniqueUsername,
   avatar: avatar || "",
+  description: profileDescription,
+  customStatus,
+  shareActivity,
+  activityText,
+  tag: userTag,
   status: userStatus,
+  lastSeen: new Date().toISOString(),
 };
 
 
@@ -2370,6 +2435,7 @@ const toggleDMGroup = (groupId) => {
   const [activeDmId, setActiveDmId] = useState(
     () => localStorage.getItem("precord_active_dm") || ""
   );
+  const [presenceTick, setPresenceTick] = useState(0);
   const [dmMessage, setDmMessage] = useState("");
   const [dmMentionQuery, setDmMentionQuery] = useState(null);
   const [dmTypingName, setDmTypingName] = useState("");
@@ -2666,7 +2732,7 @@ const endDMCall = async () => {
 
       const { data: profiles, error: profilesError } = await supabase
         .from("profiles")
-        .select("id, username, display_name, avatar_url, status, last_seen")
+        .select("id, username, display_name, description, avatar_url, status, custom_status, share_activity, activity_text, last_seen")
         .in("id", friendIds);
 
       if (profilesError) {
@@ -2681,6 +2747,11 @@ const endDMCall = async () => {
         tag: `@${profile.username}`,
         name: profile.display_name || (profile.username ? `@${profile.username}` : "Nieznany użytkownik"),
         avatar: profile.avatar_url || "",
+        description: profile.description || "",
+        customStatus: profile.custom_status || "",
+        shareActivity: profile.share_activity !== false,
+        activityText: profile.activity_text || "",
+        activityImage: profile.activity_image || "",
 lastSeen: profile.last_seen || null,
 status: profile.last_seen &&
   Date.now() - new Date(profile.last_seen).getTime() < 90000
@@ -2715,6 +2786,10 @@ status:
     ? updatedProfile.status || "online"
     : "offline",
 avatar: updatedProfile.avatar_url || friend.avatar,
+                description: updatedProfile.description || "",
+                customStatus: updatedProfile.custom_status || "",
+                shareActivity: updatedProfile.share_activity !== false,
+                activityText: updatedProfile.activity_text || "",
                 name: updatedProfile.display_name || (updatedProfile.username ? `@${updatedProfile.username}` : friend.name),
               }
             : friend
@@ -3161,6 +3236,7 @@ useEffect(() => {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newUsername, setNewUsername] = useState(username);
   const [newProfileDescription, setNewProfileDescription] = useState(profileDescription);
+  const [newCustomStatus, setNewCustomStatus] = useState(customStatus);
   const [newAvatar, setNewAvatar] = useState("");
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [channelMenu, setChannelMenu] = useState(null);
@@ -3208,6 +3284,8 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
 
   // MENU WIADOMOŚCI, ODPOWIEDZI I ZAŁĄCZNIKI
   const [messageContextMenu, setMessageContextMenu] = useState(null);
+  const [pinnedMessages, setPinnedMessages] = useState(() => loadStoredArray("precord_pinned_messages"));
+  const [pinnedPanelOpen, setPinnedPanelOpen] = useState(false);
   const [channelReplyTo, setChannelReplyTo] = useState(null);
   const [dmReplyTo, setDmReplyTo] = useState(null);
   const attachmentInputRef = useRef(null);
@@ -3221,13 +3299,119 @@ const [newServerEmojiImage, setNewServerEmojiImage] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
 
+  // SZKICE WIADOMOŚCI — osobne dla każdego użytkownika, kanału i rozmowy.
+  const channelDraftKey = session?.user?.id && activeServerId && activeChannel
+    ? `precord_draft_channel:${session.user.id}:${activeServerId}:${activeChannel}`
+    : "";
+  const dmDraftKey = session?.user?.id && activeDmId
+    ? `precord_draft_dm:${session.user.id}:${activeDmId}`
+    : "";
+  const skipChannelDraftSaveRef = useRef(false);
+  const skipDMDraftSaveRef = useRef(false);
+
+  useEffect(() => {
+    skipChannelDraftSaveRef.current = true;
+    try {
+      setMessage(channelDraftKey ? localStorage.getItem(channelDraftKey) || "" : "");
+    } catch (error) {
+      console.warn("Nie udało się odczytać szkicu kanału:", error);
+      setMessage("");
+    }
+  }, [channelDraftKey]);
+
+  useEffect(() => {
+    if (skipChannelDraftSaveRef.current) {
+      skipChannelDraftSaveRef.current = false;
+      return;
+    }
+    if (!channelDraftKey) return;
+    try {
+      if (message.trim()) localStorage.setItem(channelDraftKey, message);
+      else localStorage.removeItem(channelDraftKey);
+    } catch (error) {
+      console.warn("Nie udało się zapisać szkicu kanału:", error);
+    }
+  }, [message, channelDraftKey]);
+
+  useEffect(() => {
+    skipDMDraftSaveRef.current = true;
+    try {
+      setDmMessage(dmDraftKey ? localStorage.getItem(dmDraftKey) || "" : "");
+    } catch (error) {
+      console.warn("Nie udało się odczytać szkicu DM:", error);
+      setDmMessage("");
+    }
+  }, [dmDraftKey]);
+
+  useEffect(() => {
+    if (skipDMDraftSaveRef.current) {
+      skipDMDraftSaveRef.current = false;
+      return;
+    }
+    if (!dmDraftKey) return;
+    try {
+      if (dmMessage.trim()) localStorage.setItem(dmDraftKey, dmMessage);
+      else localStorage.removeItem(dmDraftKey);
+    } catch (error) {
+      console.warn("Nie udało się zapisać szkicu DM:", error);
+    }
+  }, [dmMessage, dmDraftKey]);
+
   const profileRef = useRef(null);
+  const serverSearchInputRef = useRef(null);
+  const dmSearchInputRef = useRef(null);
   const channelMenuRef = useRef(null);
   const notificationsRef = useRef(null);
   const chatNotificationsRef = useRef(null);
   const dmMessagesEndRef = useRef(null);
   const dmMessagesAreaRef = useRef(null);
   const dmScrollPositionRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("precord_pinned_messages", JSON.stringify(pinnedMessages));
+    } catch (error) {
+      console.warn("Nie udało się zapisać przypiętych wiadomości:", error);
+    }
+  }, [pinnedMessages]);
+
+  useEffect(() => {
+    const handleGlobalShortcuts = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (activeNavigation === "dm") {
+          dmSearchInputRef.current?.focus();
+          dmSearchInputRef.current?.select?.();
+        } else {
+          if (!searchOpen) setSearchOpen(true);
+          window.setTimeout(() => {
+            serverSearchInputRef.current?.focus();
+            serverSearchInputRef.current?.select?.();
+          }, 0);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        if (messageContextMenu) setMessageContextMenu(null);
+        if (pinnedPanelOpen) setPinnedPanelOpen(false);
+        if (searchOpen) {
+          setSearchOpen(false);
+          setSearchQuery("");
+        }
+      }
+    };
+    window.addEventListener("keydown", handleGlobalShortcuts);
+    return () => window.removeEventListener("keydown", handleGlobalShortcuts);
+  }, [activeNavigation, searchOpen, messageContextMenu, pinnedPanelOpen]);
+
+  const activePinnedMessages = pinnedMessages.filter((item) =>
+    item.userId === session?.user?.id && (
+      activeNavigation === "dm"
+        ? item.source === "dm" && item.conversationId === activeDmId
+        : item.source === "channel" && item.serverId === activeServerId && item.channel === activeChannel
+    )
+  );
+
   const activeDmIdRef = useRef(activeDmId);
   activeDmIdRef.current = activeDmId;
   const dmTypingChannelRef = useRef(null);
@@ -3587,6 +3771,10 @@ useEffect(() => {
         description: profileDescription,
         avatar_url: avatar,
         status: userStatus,
+        custom_status: customStatus,
+        share_activity: shareActivity,
+        activity_text: activityText,
+        activity_image: activityImage,
       })
       .eq("id", session.user.id);
 
@@ -3605,6 +3793,10 @@ useEffect(() => {
   profileDescription,
   avatar,
   userStatus,
+  customStatus,
+  shareActivity,
+  activityText,
+  activityImage,
 ]);
 useEffect(() => {
   if (!session?.user?.id || !profileLoaded) return;
@@ -3632,6 +3824,8 @@ useEffect(() => {
   useEffect(() => localStorage.setItem("precord_username", username), [username]);
   useEffect(() => localStorage.setItem("precord_description", profileDescription), [profileDescription]);
   useEffect(() => localStorage.setItem("precord_status", userStatus), [userStatus]);
+useEffect(() => localStorage.setItem("precord_custom_status", customStatus), [customStatus]);
+useEffect(() => localStorage.setItem("precord_share_activity", String(shareActivity)), [shareActivity]);
   useEffect(() => localStorage.setItem("precord_active_navigation", activeNavigation), [activeNavigation]);
   useEffect(() => localStorage.setItem("precord_active_dm", activeDmId), [activeDmId]);
 
@@ -5163,6 +5357,9 @@ if (error) {
     )
   );
 
+  if (dmDraftKey) {
+    try { localStorage.removeItem(dmDraftKey); } catch {}
+  }
   setDmMessage("");
   setDmMentionQuery(null);
   setPendingAttachment(null);
@@ -5340,7 +5537,7 @@ async function lookupUser() {
 
   const { data: profile, error } = await supabase
     .from("profiles")
-    .select("id, username, display_name, avatar_url, status")
+    .select("id, username, display_name, description, avatar_url, status, custom_status, share_activity, activity_text, last_seen")
     .eq("username", searchedUsername)
     .maybeSingle();
 
@@ -5650,6 +5847,55 @@ if (requestDeleteError) {
   }
 }
 
+  function isMessagePinned(messageItem, source = "channel") {
+    const messageId = String(messageItem?.id ?? "");
+    return pinnedMessages.some((item) =>
+      item.userId === session?.user?.id && item.source === source &&
+      item.messageId === messageId && (
+        source === "dm"
+          ? item.conversationId === activeDmId
+          : item.serverId === activeServerId && item.channel === activeChannel
+      )
+    );
+  }
+
+  function togglePinnedMessage(messageItem, source = "channel") {
+    if (!session?.user?.id || !messageItem?.id) return;
+    const messageId = String(messageItem.id);
+    const existing = pinnedMessages.some((item) =>
+      item.userId === session.user.id && item.source === source && item.messageId === messageId && (
+        source === "dm"
+          ? item.conversationId === activeDmId
+          : item.serverId === activeServerId && item.channel === activeChannel
+      )
+    );
+    if (existing) {
+      setPinnedMessages((previous) => previous.filter((item) => !(
+        item.userId === session.user.id && item.source === source && item.messageId === messageId && (
+          source === "dm"
+            ? item.conversationId === activeDmId
+            : item.serverId === activeServerId && item.channel === activeChannel
+        )
+      )));
+      showToast("Wiadomość została odpięta.", "success");
+    } else {
+      const pinned = {
+        userId: session.user.id,
+        source,
+        messageId,
+        conversationId: source === "dm" ? activeDmId : null,
+        serverId: source === "channel" ? activeServerId : null,
+        channel: source === "channel" ? activeChannel : null,
+        author: messageItem.name || "Użytkownik",
+        text: messageItem.text || messageItem.attachment?.name || "Załącznik",
+        pinnedAt: new Date().toISOString(),
+      };
+      setPinnedMessages((previous) => [pinned, ...previous]);
+      showToast("Wiadomość została przypięta.", "success");
+    }
+    setMessageContextMenu(null);
+  }
+
   function openMessageContextMenu(event, messageItem, source = "channel") {
     event.preventDefault();
     setMessageContextMenu({
@@ -5857,6 +6103,9 @@ setDatabaseMessages((previous) => [
   ...previous,
   savedMessage,
 ]);
+    if (channelDraftKey) {
+      try { localStorage.removeItem(channelDraftKey); } catch {}
+    }
     setMessage("");
     setPendingAttachment(null);
     setChannelReplyTo(null);
@@ -6163,7 +6412,41 @@ function confirmRenameChannel() {
 
 
   function openProfile(user) {
-    setProfileViewUser(user);
+    if (!user) return;
+    const userId = user.userId || user.id;
+    const databaseProfile = databaseMembers.find((item) => item.id === userId);
+    const friendProfile = friends.find((item) => item.userId === userId || item.tag === user.tag);
+    const isOwnProfile = userId && userId === session?.user?.id;
+    const source = isOwnProfile
+  ? currentUser
+  : { ...user, ...(friendProfile || {}), ...(databaseProfile || {}) };
+  console.log("DEBUG PROFIL:", {
+  user,
+  databaseProfile,
+  friendProfile,
+  currentUser,
+  customStatus: databaseProfile?.customStatus,
+  custom_status: databaseProfile?.custom_status,
+});
+    setProfileViewUser({
+      ...source,
+      id: userId || source.id,
+      userId: userId || source.userId || source.id,
+      name: source.name || source.display_name || "Użytkownik",
+      tag: source.tag || (source.uniqueUsername ? `@${source.uniqueUsername}` : ""),
+      avatar: source.avatar || source.avatar_url || "",
+      description: source.description || "",
+      customStatus: databaseProfile?.customStatus || databaseProfile?.custom_status || friendProfile?.customStatus || friendProfile?.custom_status || (isOwnProfile ? currentUser.customStatus || currentUser.custom_status : "") || "",
+      shareActivity: source.shareActivity !== false && source.share_activity !== false,
+      activityText: source.activityText || source.activity_text || "",
+      activityImage: source.activityImage || source.activity_image || (isOwnProfile ? activityImage : "") || "",
+      status: isOwnProfile
+  ? userStatus
+  : onlineUserIds.includes(userId)
+    ? ((source.status === "offline" || source.status === "invisible") ? "online" : source.status)
+    : source.status || "offline",
+      lastSeen: source.lastSeen || source.last_seen || null,
+    });
   }
 
   
@@ -6172,6 +6455,7 @@ function confirmRenameChannel() {
     setNewUsername(username);
     setNewAvatar(avatar);
     setNewProfileDescription(profileDescription);
+    setNewCustomStatus(customStatus);
     setEditProfileOpen(true);
     setProfileMenuOpen(false);
   }
@@ -6382,9 +6666,9 @@ if (!session) {
 
         <div className="topbar-actions">
           <div className="topbar-profile" ref={profileRef}>
-            {profileDescription.trim() && (
-              <div className="profile-description-bubble">{profileDescription}</div>
-            )}
+{customStatus.trim() && (
+  <div className="profile-description-bubble">{customStatus}</div>
+)}
 
             <button
               type="button"
@@ -7225,17 +7509,32 @@ setStatusMenuOpen(false);
               <>
                 <div className="chat-header dm-chat-header">
                   <div className="chat-title">
-  <div className="dm-header-avatar">
+  <div className="dm-header-avatar" role="button" tabIndex={0} title="Otwórz profil" onClick={() => openProfile(activeDMFriend)} onKeyDown={(event) => event.key === "Enter" && openProfile(activeDMFriend)} style={{ cursor: "pointer" }}>
     {activeDMFriend?.avatar ? (
       <img
         src={activeDMFriend.avatar}
         alt={activeDMFriend.name || activeDM.name}
         className="dm-header-avatar-image"
       />
-    ) : (
+       ) : (
       (activeDMFriend?.name || activeDM.name).charAt(0).toUpperCase()
     )}
-    <span className={`status-dot ${activeDMFriend?.status || activeDM.status || "offline"}`} />
+
+    <span
+  className={`status-dot ${activeDMFriend?.status || activeDM.status || "offline"}`}
+  style={{
+    position: "absolute",
+    display: "block",
+    width: "15px",
+    height: "15px",
+    right: "-2px",
+    bottom: "-2px",
+    border: "3px solid #181818",
+    borderRadius: "50%",
+    zIndex: 9999,
+    boxSizing: "border-box"
+  }}
+/>
   </div>
   <div className="dm-header-info">
     <h2>{activeDMFriend?.name || activeDM.name}</h2>
@@ -7249,6 +7548,9 @@ setStatusMenuOpen(false);
   </div>
 </div>
                   <div className="dm-header-actions">
+                    <button type="button" className="chat-tool-button" title={`Przypięte wiadomości (${activePinnedMessages.length})`} onClick={() => setPinnedPanelOpen((open) => !open)} style={{ color: activePinnedMessages.length ? "#ffad46" : undefined }}>
+                      <Pin size={18} />
+                    </button>
                     <button
   type="button"
   className="dm-call-button"
@@ -7260,6 +7562,7 @@ setStatusMenuOpen(false);
                     <div className="dm-message-search">
                       <Search size={15} />
                       <input
+                        ref={dmSearchInputRef}
                         type="text"
                         placeholder="Szukaj wiadomości..."
                         value={dmMessageSearch}
@@ -7289,6 +7592,22 @@ setStatusMenuOpen(false);
 </button>
                   </div>
                 </div>
+{pinnedPanelOpen && activeDmId && (
+  <div style={{ padding: "10px 14px", background: "#1b1b1b", borderBottom: "1px solid #39332b", maxHeight: 190, overflowY: "auto" }}>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+      <strong style={{ color: "#ffbd70", fontSize: 12 }}>PRZYPIĘTE WIADOMOŚCI</strong>
+      <button type="button" onClick={() => setPinnedPanelOpen(false)} style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}><X size={15} /></button>
+    </div>
+    {activePinnedMessages.length ? activePinnedMessages.map((item) => (
+      <div key={`${item.source}-${item.messageId}`} style={{ display: "flex", gap: 10, alignItems: "center", padding: "7px 9px", marginBottom: 5, borderRadius: 7, background: "#252525" }}>
+        <Pin size={13} color="#ffad46" />
+        <div style={{ minWidth: 0, flex: 1 }}><strong style={{ fontSize: 11 }}>{item.author}</strong><div style={{ color: "#aaa", fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.text}</div></div>
+        <button type="button" title="Odepnij" onClick={() => setPinnedMessages((previous) => previous.filter((pin) => pin !== item))} style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}><X size={14} /></button>
+      </div>
+    )) : <span style={{ color: "#888", fontSize: 12 }}>Nie przypięto jeszcze żadnych wiadomości.</span>}
+  </div>
+)}
+
 {activeDMCall?.status === "calling" && (
   <div className="dm-calling-panel">
     <div className="dm-calling-info">
@@ -7368,7 +7687,7 @@ setStatusMenuOpen(false);
 
                   {filteredDMMessages.map((msg) => (
                     <div className={`message ${msg.isOwn ? "dm-own-message" : ""}`} key={msg.id} onContextMenu={(event) => openMessageContextMenu(event, msg, "dm")}>
-<div className="message-avatar">
+<div className="message-avatar" role="button" tabIndex={0} title="Otwórz profil" onClick={() => openProfile(msg.isOwn ? currentUser : activeDMFriend)} onKeyDown={(event) => event.key === "Enter" && openProfile(msg.isOwn ? currentUser : activeDMFriend)} style={{ cursor: "pointer" }}>
   {(msg.isOwn ? avatar : activeDMFriend?.avatar || msg.avatar) ? (
     <img
       src={msg.isOwn ? avatar : activeDMFriend?.avatar || msg.avatar}
@@ -7386,7 +7705,7 @@ setStatusMenuOpen(false);
 </div>
                       <div className="message-content">
                         <div className="message-meta">
-                          <strong>{msg.isOwn ? username : activeDMFriend?.name || msg.name}</strong>
+                          <strong role="button" tabIndex={0} title="Otwórz profil" onClick={() => openProfile(msg.isOwn ? currentUser : activeDMFriend)} onKeyDown={(event) => event.key === "Enter" && openProfile(msg.isOwn ? currentUser : activeDMFriend)} style={{ cursor: "pointer" }}>{msg.isOwn ? username : activeDMFriend?.name || msg.name}</strong>
                           <span>{msg.time}</span>
                         </div>
                         {msg.replyTo && (
@@ -7560,7 +7879,9 @@ setStatusMenuOpen(false);
             <h3>INFORMACJE</h3>
             {activeDM ? (
               <>
+              
                 <button type="button" onClick={() => openProfile(activeDMFriend || activeDM)} style={{ display: "flex", flexDirection: "column", alignItems: "center", border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}>
+              
               <div className="dm-info-avatar">
   {activeDMFriend?.avatar ? (
     <img
@@ -7571,10 +7892,28 @@ setStatusMenuOpen(false);
   ) : (
     (activeDMFriend?.name || activeDM.name).charAt(0).toUpperCase()
   )}
-  <span className={`status-dot ${activeDMFriend?.status || activeDM.status || "offline"}`} />
+<span
+  className={`status-dot ${
+    activeDMFriend?.status || activeDM.status || "offline"
+  }`}
+/>
 </div>
                   <strong className="dm-info-name">{activeDMFriend?.name || activeDM.name}</strong>
                   <span className="dm-info-username">{activeDMFriend?.tag || activeDM.tag}</span>
+                  {(activeDMFriend?.shareActivity ?? activeDM?.shareActivity) &&
+  (activeDMFriend?.activityText || activeDM?.activityText)?.trim() && (
+    <span
+      className="dm-info-game-activity"
+      style={{
+        marginTop: "6px",
+        fontSize: "12px",
+        color: "#ffad46",
+        textAlign: "center",
+      }}
+    >
+      {(activeDMFriend?.activityText || activeDM?.activityText)}
+    </span>
+  )}
                 </button>
                 <span className="dm-info-status">{statusLabels[activeDMFriend?.status || activeDM.status || "offline"]}</span>
                 <p className="dm-info-description">
@@ -7949,6 +8288,9 @@ setStatusMenuOpen(false);
                   )}
                 </div>
                 <Users size={20} />
+                <button type="button" className="chat-tool-button" title={`Przypięte wiadomości (${activePinnedMessages.length})`} onClick={() => setPinnedPanelOpen((open) => !open)} style={{ color: activePinnedMessages.length ? "#ffad46" : undefined }}>
+                  <Pin size={18} />
+                </button>
                 <button
   type="button"
   className={`chat-tool-button ${searchOpen ? "active" : ""}`}
@@ -7965,10 +8307,27 @@ setStatusMenuOpen(false);
               </div>
             </div>
 
+                        {pinnedPanelOpen && activeNavigation !== "dm" && (
+              <div style={{ padding: "10px 14px", background: "#1b1b1b", borderBottom: "1px solid #39332b", maxHeight: 190, overflowY: "auto" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <strong style={{ color: "#ffbd70", fontSize: 12 }}>PRZYPIĘTE WIADOMOŚCI</strong>
+                  <button type="button" onClick={() => setPinnedPanelOpen(false)} style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}><X size={15} /></button>
+                </div>
+                {activePinnedMessages.length ? activePinnedMessages.map((item) => (
+                  <div key={`${item.source}-${item.messageId}`} style={{ display: "flex", gap: 10, alignItems: "center", padding: "7px 9px", marginBottom: 5, borderRadius: 7, background: "#252525" }}>
+                    <Pin size={13} color="#ffad46" />
+                    <div style={{ minWidth: 0, flex: 1 }}><strong style={{ fontSize: 11 }}>{item.author}</strong><div style={{ color: "#aaa", fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.text}</div></div>
+                    <button type="button" title="Odepnij" onClick={() => setPinnedMessages((previous) => previous.filter((pin) => pin !== item))} style={{ background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}><X size={14} /></button>
+                  </div>
+                )) : <span style={{ color: "#888", fontSize: 12 }}>Nie przypięto jeszcze żadnych wiadomości.</span>}
+              </div>
+            )}
+
                         {searchOpen && (
               <div className="server-search-box">
                 <Search size={17} />
                 <input
+                  ref={serverSearchInputRef}
                   type="text"
                   placeholder="Szukaj wiadomości na tym serwerze..."
                   value={searchQuery}
@@ -8054,13 +8413,13 @@ setStatusMenuOpen(false);
 
   return (
                       <div className={`message ${msg.isOwn ? "precord-own-message" : ""}`} key={msg.id} onContextMenu={(event) => openMessageContextMenu(event, msg, "channel")}>
-                        <div className="message-avatar">
+                        <div className="message-avatar" role="button" tabIndex={0} title="Otwórz profil" onClick={() => openProfile(author || (msg.isOwn ? currentUser : null))} onKeyDown={(event) => event.key === "Enter" && openProfile(author || (msg.isOwn ? currentUser : null))} style={{ cursor: "pointer" }}>
                           {msg.avatar || (msg.isOwn && avatar) ? <img src={msg.avatar || avatar} alt="Avatar" /> : msg.name.charAt(0).toUpperCase()}
                         </div>
 
                         <div className="message-content">
                           <div className="message-meta">
-                            <strong>{msg.name}</strong>
+                            <strong role="button" tabIndex={0} title="Otwórz profil" onClick={() => openProfile(author || (msg.isOwn ? currentUser : null))} onKeyDown={(event) => event.key === "Enter" && openProfile(author || (msg.isOwn ? currentUser : null))} style={{ cursor: "pointer" }}>{msg.name}</strong>
                             <span>{msg.time}</span>
                           </div>
 
@@ -8309,15 +8668,21 @@ setStatusMenuOpen(false);
             
   
 {(() => {
-const visibleMembers = serverMembers.map((member) => ({
-  ...member,
-  status:
-    member.id === session?.user?.id
+const visibleMembers = serverMembers.map((member) => {
+  const isMe = member.id === session?.user?.id;
+  const isOnline = onlineUserIds.includes(member.id);
+
+  return {
+    ...member,
+    status: isMe
       ? userStatus
-      : onlineUserIds.includes(member.id)
-        ? member.status
-        : "invisible",
-}));
+      : isOnline
+        ? (member.status === "offline" || member.status === "invisible"
+            ? "online"
+            : member.status)
+        : member.status,
+  };
+});
 
 const invisibleMembers = visibleMembers.filter(
   (member) =>
@@ -8406,7 +8771,7 @@ const unassignedMembers = onlineMembers.filter((member) => {
           }
           style={{ cursor: "pointer" }}
         >
-        <div className="member-avatar">
+        <div className="member-avatar" role="button" tabIndex={0} title="Otwórz profil" onClick={(event) => { event.stopPropagation(); openProfile({ ...member, userId: member.id, tag: member.uniqueUsername ? `@${member.uniqueUsername}` : "" }); }} onKeyDown={(event) => { if (event.key === "Enter") { event.stopPropagation(); openProfile({ ...member, userId: member.id, tag: member.uniqueUsername ? `@${member.uniqueUsername}` : "" }); } }} style={{ cursor: "pointer" }}>
   {member.avatar ? (
     <img src={member.avatar} alt="Avatar" />
   ) : (
@@ -8796,6 +9161,13 @@ const unassignedMembers = onlineMembers.filter((member) => {
         <Copy size={14} /> Kopiuj treść
       </button>
 
+      <button
+        type="button"
+        onClick={() => togglePinnedMessage(messageContextMenu.message, messageContextMenu.source)}
+      >
+        <Pin size={14} /> {isMessagePinned(messageContextMenu.message, messageContextMenu.source) ? "Odepnij wiadomość" : "Przypnij wiadomość"}
+      </button>
+
       {messageContextMenu.source === "channel" &&
         (messageContextMenu.message.isOwn || hasServerPermission("manageMessages")) && (
           <>
@@ -8936,7 +9308,7 @@ const unassignedMembers = onlineMembers.filter((member) => {
             <button type="button" onClick={() => setProfileViewUser(null)} style={{ position: "absolute", top: 14, right: 14, background: "transparent", border: 0, color: "#aaa", cursor: "pointer" }}>
               <X size={19} />
             </button>
-            <div style={{ width: 90, height: 90, borderRadius: "50%", margin: "10px auto 14px", background: "#393939", border: "2px solid #ffad46", display: "grid", placeItems: "center", fontSize: 36, fontWeight: 700, overflow: "hidden" }}>
+            <div style={{ width: 90, height: 90, borderRadius: "50%", margin: "10px auto 14px", background: "#393939", border: "2px solid #ffad46", display: "grid", placeItems: "center", fontSize: 36, fontWeight: 700, position: "relative", overflow: "visible" }}>
               {profileViewUser.avatar ? (
                 <img
                   src={profileViewUser.avatar}
@@ -8946,11 +9318,75 @@ const unassignedMembers = onlineMembers.filter((member) => {
               ) : (
                 (profileViewUser.name || "?").charAt(0).toUpperCase()
               )}
+              <span
+  className={`status-dot ${profileViewUser.status || "offline"}`}
+  style={{
+    position: "absolute",
+    width: 15,
+    height: 15,
+    borderRadius: "50%",
+    right: -2,
+    bottom: -2,
+    border: "3px solid #202020",
+    zIndex: 5,
+  }}
+/>
             </div>
             <h2 style={{ marginBottom: 5 }}>{profileViewUser.name}</h2>
             <p style={{ color: "#ffad46", margin: "0 0 10px" }}>{profileViewUser.tag || "Brak identyfikatora"}</p>
-            <p style={{ color: "#aaa", fontSize: 13 }}>Profil użytkownika PreCORD</p>
+            {profileViewUser.customStatus?.trim() && (
+              <div style={{ margin: "10px auto", padding: "9px 12px", maxWidth: 320, borderRadius: 10, background: "rgba(255,173,70,.10)", border: "1px solid rgba(255,173,70,.22)", color: "#f2c27d", fontSize: 13, overflowWrap: "anywhere" }}>
+                {profileViewUser.customStatus}
+              </div>
+            )}
             <p style={{ color: "#888", fontSize: 12 }}>Status: {statusLabels[profileViewUser.status || "offline"]}</p>
+            {profileViewUser.shareActivity && profileViewUser.activityText?.trim() && (
+  <div style={{
+    margin: "10px 0",
+    padding: 10,
+    borderRadius: 10,
+    background: "rgba(62,213,139,.08)",
+    border: "1px solid rgba(62,213,139,.18)",
+    textAlign: "left",
+    overflow: "hidden"
+  }}>
+    <span style={{
+      display: "block",
+      color: "#888",
+      fontSize: 10,
+      letterSpacing: 1,
+      marginBottom: 7
+    }}>
+      AKTYWNOŚĆ
+    </span>
+
+    <span style={{
+      display: "block",
+      color: "#ddd",
+      fontSize: 13,
+      marginBottom: profileViewUser.activityImage ? 10 : 0
+    }}>
+      {profileViewUser.activityText}
+    </span>
+
+    {profileViewUser.activityImage && (
+      <img
+        src={profileViewUser.activityImage}
+        alt="Grafika aktualnie uruchomionej gry"
+        onError={(event) => {
+          event.currentTarget.style.display = "none";
+        }}
+        style={{
+          width: "100%",
+          maxHeight: 150,
+          objectFit: "cover",
+          borderRadius: 7,
+          display: "block"
+        }}
+      />
+    )}
+  </div>
+)}
             <p style={{ color: "#888", fontSize: 12 }}>
               {profileViewUser.status === "online" ? "Aktywny/a teraz" : formatLastSeen(profileViewUser.lastSeen)}
             </p>
@@ -9200,14 +9636,10 @@ uploadAvatar(file).then((url) => {
 <input
   className="unique-username-input"
   type="text"
-  value={uniqueUsername}
-  onChange={(event) =>
-    setUniqueUsername(
-      event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "")
-    )
-  }
-  placeholder="np. olek_123"
-  maxLength={20}
+  value={newUsername}
+  onChange={(event) => setNewUsername(event.target.value)}
+  placeholder="Nazwa wyświetlana"
+  maxLength={32}
 />
 
             <label>UNIKALNA NAZWA UŻYTKOWNIKA</label>
@@ -9236,11 +9668,31 @@ uploadAvatar(file).then((url) => {
   {newProfileDescription.length}/100
 </div>
 
+            <label>WŁASNY STATUS</label>
+            <input
+              type="text"
+              value={newCustomStatus}
+              onChange={(event) => setNewCustomStatus(event.target.value.slice(0, 60))}
+              placeholder="Np. 🎮 Gram ze znajomymi"
+              maxLength={60}
+            />
+            <div style={{ textAlign: "right", fontSize: 11, color: "#888", marginTop: 4 }}>
+              {newCustomStatus.length}/60
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 16, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={shareActivity}
+                onChange={(event) => setShareActivity(event.target.checked)}
+              />
+              Pokazuj innym, w co gram (gdy wykrywanie aktywności będzie dostępne)
+            </label>
 
             <div className="modal-actions">
               <button onClick={() => {
                 setEditProfileOpen(false);
                 setNewAvatar(avatar);
+                setNewCustomStatus(customStatus);
               }}>Anuluj</button>
             <button
   className="save-profile-button"
@@ -9275,6 +9727,8 @@ localStorage.setItem(
   "precord_description",
   newProfileDescription.trim().slice(0, 100)
 );
+setCustomStatus(newCustomStatus.trim().slice(0, 60));
+localStorage.setItem("precord_custom_status", newCustomStatus.trim().slice(0, 60));
 
 setAvatar(newAvatar || "");
 localStorage.setItem("precord_avatar", newAvatar || "");
