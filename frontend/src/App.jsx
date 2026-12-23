@@ -7,6 +7,8 @@ import {
 import "./App.css";
 import { MailCheck } from "lucide-react";
 import { supabase } from "./supabase";
+import AndroidUpdater from "./AndroidUpdater";
+import { Capacitor } from "@capacitor/core";
 const DEFAULT_LOGO = `${import.meta.env.BASE_URL}precord-logo.png`;
 supabase.auth.getSession().then(({ error }) => {
   if (error) {
@@ -401,7 +403,11 @@ function VoiceRoom({ serverId, channelName, userId, userName, userAvatar, onPart
       )}
       {(screenStream || Object.keys(remoteVideoStreams).length > 0) && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12, margin: "14px 0" }}>
-          {screenStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>Twój ekran — LIVE</div><video autoPlay muted playsInline ref={(node) => { if (node) node.srcObject = screenStream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
+          {screenStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>Twój ekran — LIVE</div><video autoPlay muted playsInline ref={(node) => {
+  if (node && node.srcObject !== screenStream) {
+    node.srcObject = screenStream;
+  }
+}} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
           {Object.entries(remoteVideoStreams).map(([id, stream]) => <div key={id} style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>{participants.find((person) => person.id === id)?.name || "Użytkownik"} — LIVE</div><video autoPlay playsInline ref={(node) => { if (node) node.srcObject = stream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>)}
         </div>
       )}
@@ -527,30 +533,33 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
     };
 
     peer.ontrack = (event) => {
-      const stream = event.streams?.[0] || new MediaStream([event.track]);
+  const stream = event.streams?.[0] || new MediaStream([event.track]);
 
-      if (event.track.kind === "video") {
-        // Video transceiver istnieje od początku rozmowy, nawet gdy nikt
-        // jeszcze nie udostępnia ekranu. Nie pokazuj pustego, czarnego podglądu.
-        const showVideo = () => {
-          if (event.track.readyState === "live" && !event.track.muted) {
-            setRemoteVideoStream(stream);
-          }
-        };
+  if (event.track.kind === "video") {
+    const track = event.track;
 
-        const hideVideo = () => {
-          setRemoteVideoStream((current) => current === stream ? null : current);
-        };
-
-        event.track.addEventListener("unmute", showVideo);
-        event.track.addEventListener("mute", hideVideo);
-        event.track.addEventListener("ended", hideVideo);
-        showVideo();
-        return;
+    const showVideo = () => {
+      if (track.readyState === "live" && !track.muted) {
+        setRemoteVideoStream(stream);
       }
-
-      setRemoteStream(stream);
     };
+
+    const hideVideo = () => {
+      setRemoteVideoStream((current) =>
+        current === stream ? null : current
+      );
+    };
+
+    track.addEventListener("unmute", showVideo);
+    track.addEventListener("mute", hideVideo);
+    track.addEventListener("ended", hideVideo);
+
+    showVideo();
+    return;
+  }
+
+  setRemoteStream(stream);
+};
 
     peer.onconnectionstatechange = () => {
       if (peer.connectionState === "connected") {
@@ -619,6 +628,9 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
             pendingCandidates.push(candidate);
           }
         }
+        if (payload.kind === "screen-stop") {
+  setRemoteVideoStream(null);
+}
       } catch (err) {
         console.error("DM WebRTC error:", err);
         setError("Problem z połączeniem głosowym.");
@@ -706,9 +718,16 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
         .forEach((track) => track.stop());
 
       localStreamRef.current = null;
-      screenStreamRef.current?.getTracks().forEach((track) => track.stop());
-      screenStreamRef.current = null;
-      videoSenderRef.current = null;
+screenStreamRef.current?.getTracks().forEach((track) => {
+  track.onended = null;
+  track.stop();
+});
+
+screenStreamRef.current = null;
+videoSenderRef.current = null;
+
+setRemoteVideoStream(null);
+setScreenStream(null);
 
       supabase.removeChannel(channel);
       channelRef.current = null;
@@ -732,14 +751,43 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
   }, [remoteStream, deafened]);
 
   const stopScreenShare = async () => {
-    const stream = screenStreamRef.current;
-    if (!stream) return;
-    screenStreamRef.current = null;
-    await videoSenderRef.current?.replaceTrack(null).catch(() => {});
-    stream.getTracks().forEach((track) => track.stop());
-    setScreenStream(null);
-  };
+  const stream = screenStreamRef.current;
 
+  if (!stream) return;
+
+  screenStreamRef.current = null;
+
+  try {
+    if (videoSenderRef.current) {
+      await videoSenderRef.current.replaceTrack(null);
+    }
+  } catch (error) {
+    console.error("DM screen stop error:", error);
+  }
+
+  // Informujemy drugą osobę o zakończeniu transmisji.
+  try {
+    await channelRef.current?.send({
+      type: "broadcast",
+      event: "dm-webrtc",
+      payload: {
+        callId: call.callId,
+        from: userId,
+        to: call.peerId,
+        kind: "screen-stop",
+      },
+    });
+  } catch (error) {
+    console.error("DM screen stop signal error:", error);
+  }
+
+  stream.getTracks().forEach((track) => {
+    track.onended = null;
+    track.stop();
+  });
+
+  setScreenStream(null);
+};
   const openScreenPicker = async () => {
     const desktopAPI = window.precordDesktop;
 
@@ -768,44 +816,68 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
     }
   };
 
-  const startScreenShare = async () => {
-    const source = screenSources.find(
-      (item) => item.id === selectedScreenSourceId
-    );
+ const startScreenShare = async () => {
+  if (screenStreamRef.current) return;
 
-    if (!source) return;
+  const source = screenSources.find(
+    (item) => item.id === selectedScreenSourceId
+  );
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          mandatory: {
-            chromeMediaSource: "desktop",
-            chromeMediaSourceId: source.id,
-            maxFrameRate: 30,
-          },
+  if (!source) return;
+
+  let stream = null;
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        mandatory: {
+          chromeMediaSource: "desktop",
+          chromeMediaSourceId: source.id,
+          maxFrameRate: 30,
         },
-      });
+      },
+    });
 
-      const track = stream.getVideoTracks()[0];
-      if (!track) {
-        stream.getTracks().forEach((item) => item.stop());
-        return;
-      }
+    const track = stream.getVideoTracks()[0];
 
-      screenStreamRef.current = stream;
-      setScreenStream(stream);
-      await videoSenderRef.current?.replaceTrack(track);
-      track.onended = () => {
-        stopScreenShare();
-      };
-      setShowScreenPicker(false);
-      setError("");
-    } catch (shareError) {
-      console.error("DM screen share error:", shareError);
-      setError("Nie udało się rozpocząć udostępniania ekranu.");
+    if (!track) {
+      stream.getTracks().forEach((item) => item.stop());
+      return;
     }
-  };
+
+    screenStreamRef.current = stream;
+
+    track.onended = () => {
+      stopScreenShare();
+    };
+
+    if (!videoSenderRef.current) {
+      throw new Error("Brak nadajnika obrazu WebRTC.");
+    }
+
+    await videoSenderRef.current.replaceTrack(track);
+
+    setScreenStream(stream);
+    setShowScreenPicker(false);
+    setError("");
+
+  } catch (shareError) {
+    console.error("DM screen share error:", shareError);
+
+    screenStreamRef.current = null;
+
+    if (stream) {
+      stream.getTracks().forEach((track) => {
+        track.onended = null;
+        track.stop();
+      });
+    }
+
+    setScreenStream(null);
+    setError("Nie udało się rozpocząć udostępniania ekranu.");
+  }
+};
 
   const leaveCall = () => {
     onLeave?.();
@@ -853,7 +925,11 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
       {(screenStream || remoteVideoStream) && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12, margin: "14px 0" }}>
           {screenStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>Twój ekran — LIVE</div><video autoPlay muted playsInline ref={(node) => { if (node) node.srcObject = screenStream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
-          {remoteVideoStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>{call.peerName || "Znajomy"} — LIVE</div><video autoPlay playsInline ref={(node) => { if (node) node.srcObject = remoteVideoStream; }} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
+          {remoteVideoStream && <div style={{ minWidth: 0 }}><div style={{ fontSize: 12, marginBottom: 6, color: "#ffad46" }}>{call.peerName || "Znajomy"} — LIVE</div><video autoPlay playsInline ref={(node) => {
+  if (node && node.srcObject !== remoteVideoStream) {
+    node.srcObject = remoteVideoStream;
+  }
+}} style={{ width: "100%", maxHeight: 360, background: "#080808", borderRadius: 10, objectFit: "contain" }} /></div>}
         </div>
       )}
       </div>
@@ -887,7 +963,18 @@ function DMVoiceCall({ call, userId, userName, userAvatar, onLeave }) {
           onClick={screenStream ? stopScreenShare : openScreenPicker}
           title={screenStream ? "Zatrzymaj transmisję" : "Udostępnij ekran"}
         >
-          {screenStream ? "■ Zatrzymaj stream" : "▣ Udostępnij ekran"}
+          <button
+  type="button"
+  className={screenStream ? "is-active" : ""}
+  onClick={screenStream ? stopScreenShare : openScreenPicker}
+  title={screenStream ? "Zatrzymaj transmisję" : "Udostępnij ekran"}
+>
+  {screenStream ? (
+    <Square size={19} />
+  ) : (
+    <Monitor size={19} />
+  )}
+</button>
         </button>
         <button
           type="button"
@@ -2953,10 +3040,17 @@ return () => {
           if (conversation.id !== activeDmId) return conversation;
 
           const existingIds = new Set(
-            (conversation.messages || []).map((message) => message.id)
+            (conversation.messages || []).map((message) => String(message.id))
           );
-          const additions = newMessages.filter((message) => !existingIds.has(message.id));
 
+          const additions = newMessages.filter((message) => {
+            const id = String(message.id);
+
+            if (existingIds.has(id)) return false;
+
+            existingIds.add(id);
+            return true;
+          });
           return additions.length
             ? {
                 ...conversation,
@@ -3013,21 +3107,23 @@ return () => {
 
         if (!belongsToConversation) return;
 
-        const mappedMessage = mapDM(message);
+              const mappedMessage = mapDM(message);
 
         setDmConversations((previous) =>
           previous.map((conversation) => {
             if (conversation.id !== activeDmId) return conversation;
 
-            const existing = (conversation.messages || []).some(
-              (item) => item.id === mappedMessage.id
+            const currentMessages = conversation.messages || [];
+
+            const existing = currentMessages.some(
+              (item) => String(item.id) === String(mappedMessage.id)
             );
 
             if (existing) return conversation;
 
             return {
               ...conversation,
-              messages: [...(conversation.messages || []), mappedMessage],
+              messages: [...currentMessages, mappedMessage],
             };
           })
         );
@@ -3839,20 +3935,40 @@ useEffect(() => localStorage.setItem("precord_share_activity", String(shareActiv
 
 
 useEffect(() => {
-  try {
-    const conversationsToSave = dmConversations.map(
-      ({ messages, ...conversation }) => ({
-        ...conversation,
-        messages: [],
-      })
-    );
+  const conversationsToSave = dmConversations.map(
+    ({ messages, ...conversation }) => ({
+      ...conversation,
+      messages: [],
+    })
+  );
 
-    localStorage.setItem(
-      "precord_dm_conversations",
-      JSON.stringify(conversationsToSave)
-    );
+  let serialized;
+
+  // Najpierw sprawdzamy, czy dane dają się zamienić na JSON.
+  try {
+    serialized = JSON.stringify(conversationsToSave);
   } catch (error) {
-    console.error("Błąd zapisu rozmów prywatnych:", error);
+    console.error("Błąd serializacji rozmów prywatnych:", {
+      name: error?.name,
+      message: error?.message,
+      error,
+    });
+
+    showToast("Nie udało się przygotować rozmów do zapisu.", "error");
+    return;
+  }
+
+  // Dopiero potem zapisujemy dane w przeglądarce.
+  try {
+    localStorage.setItem("precord_dm_conversations", serialized);
+  } catch (error) {
+    console.error("Błąd localStorage rozmów prywatnych:", {
+      name: error?.name,
+      message: error?.message,
+      serializedLength: serialized.length,
+      error,
+    });
+
     showToast("Nie udało się zapisać rozmów prywatnych.", "error");
   }
 }, [dmConversations]);
@@ -5345,16 +5461,24 @@ if (error) {
   };
 
   setDmConversations((previous) =>
-    previous.map((conversation) =>
-      conversation.id === activeDmId
-        ? {
-            ...conversation,
-            messages: [...(conversation.messages || []), newMessage],
-            unread: false,
-            lastActivity: data.created_at,
-          }
-        : conversation
-    )
+    previous.map((conversation) => {
+      if (conversation.id !== activeDmId) return conversation;
+
+      const currentMessages = conversation.messages || [];
+
+      const alreadyExists = currentMessages.some(
+        (item) => String(item.id) === String(newMessage.id)
+      );
+
+      return {
+        ...conversation,
+        messages: alreadyExists
+          ? currentMessages
+          : [...currentMessages, newMessage],
+        unread: false,
+        lastActivity: data.created_at,
+      };
+    })
   );
 
   if (dmDraftKey) {
@@ -5460,7 +5584,8 @@ async function loadOlderDMMessages() {
   );
 }
 
-  function openDMConversation(conversationId) {
+ function openDMConversation(conversationId) {
+    setMobileTab("messages");
     setActiveDmId(conversationId);
     setDmMessage("");
     setDmMessageSearch("");
@@ -5714,6 +5839,7 @@ async function rejectFriendRequest(requestId) {
       }];
     });
     setActiveDmId(friend.tag);
+    setMobileTab("messages");
     setDmMessage("");
     setDmMessageSearch("");
   }
@@ -6262,22 +6388,47 @@ async function deleteMessage(messageId) {
   showToast("Wiadomość została usunięta.", "success");
 }
 
-  function toggleReaction(messageId, emoji) {
-    setChannelMessages((previous) => ({
-      ...previous,
-      [activeChannel]: (previous[activeChannel] || []).map((msg) => {
-        if (msg.id !== messageId) return msg;
-        const reactions = msg.reactions || [];
-        return {
-          ...msg,
-          reactions: reactions.includes(emoji)
-            ? reactions.filter((item) => item !== emoji)
-            : [...reactions, emoji],
-        };
-      }),
-    }));
-    setReactionPickerOpen(null);
+
+async function toggleReaction(messageId, emoji) {
+  const dbMessage = databaseMessages.find(
+    (message) => String(message.id) === String(messageId)
+  );
+
+  if (!dbMessage) {
+    showToast("Nie znaleziono wiadomości.", "error");
+    return;
   }
+
+  const currentReactions = Array.isArray(dbMessage.reactions)
+    ? dbMessage.reactions
+    : [];
+
+  const updatedReactions = currentReactions.includes(emoji)
+    ? currentReactions.filter((item) => item !== emoji)
+    : [...currentReactions, emoji];
+
+  const { error } = await supabase
+    .from("server_messages")
+    .update({ reactions: updatedReactions })
+    .eq("id", messageId);
+
+  if (error) {
+    console.error("Błąd zapisywania reakcji:", error);
+    showToast("Nie udało się zapisać reakcji.", "error");
+    return;
+  }
+
+  setDatabaseMessages((previous) =>
+    previous.map((message) =>
+      String(message.id) === String(messageId)
+        ? { ...message, reactions: updatedReactions }
+        : message
+    )
+  );
+
+  setReactionPickerOpen(null);
+}
+
 
   function startEditing(msg) {
     setEditingMessageId(msg.id);
@@ -6440,12 +6591,19 @@ function confirmRenameChannel() {
       shareActivity: source.shareActivity !== false && source.share_activity !== false,
       activityText: source.activityText || source.activity_text || "",
       activityImage: source.activityImage || source.activity_image || (isOwnProfile ? activityImage : "") || "",
-      status: isOwnProfile
+status: isOwnProfile
   ? userStatus
   : onlineUserIds.includes(userId)
-    ? ((source.status === "offline" || source.status === "invisible") ? "online" : source.status)
-    : source.status || "offline",
-      lastSeen: source.lastSeen || source.last_seen || null,
+    ? (
+        !["online", "away", "dnd"].includes(source.status)
+          ? "online"
+          : source.status
+      )
+    : (
+        ["online", "away", "dnd"].includes(source.status)
+          ? source.status
+          : "offline"
+      ),
     });
   }
 
@@ -6575,6 +6733,7 @@ if (!session) {
 
   return (
         <div className={`app navigation-${settings.navigationPosition || "bottom"} ${settings.compactMode ? "compact-mode" : ""} mobile-tab-${mobileTab}`}>
+        {Capacitor.getPlatform() === "android" && <AndroidUpdater />}
         {incomingDMCall && (
   <div className="dm-incoming-call-overlay">
     <div className="dm-incoming-call">
@@ -7002,7 +7161,7 @@ setStatusMenuOpen(false);
 )}
       {activeNavigation === "dm" ? (
         <main className="main-layout">
-          <aside className="channels-panel dm-sidebar">
+          <aside className={`channels-panel dm-sidebar mobile-dm-section-${friendsTab}`}>
             <div className="dm-sidebar-heading">
               <span>WIADOMOŚCI PRYWATNE</span>
               <button
@@ -7019,6 +7178,39 @@ setStatusMenuOpen(false);
                 <UserPlus size={17} />
               </button>
             </div>
+            <div className="dm-people-tabs">
+                <button
+  type="button"
+  className={`mobile-only-dm-tab ${friendsTab === "conversations" ? "active" : ""}`}
+  onClick={() => setFriendsTab("conversations")}
+>
+  <MessageCircle size={15} />
+  <span>Rozmowy</span>
+</button>
+                <button
+                  type="button"
+                  className={friendsTab === "friends" ? "active" : ""}
+                  onClick={() => setFriendsTab("friends")}
+                >
+                  <Users size={15} />
+                  <span>Znajomi</span>
+                  <span className="dm-pending-count">{friends.length}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={friendsTab === "requests" ? "active" : ""}
+                  onClick={() => setFriendsTab("requests")}
+                >
+                  <UserPlus size={15} />
+                  <span>Zaproszenia</span>
+                  {(receivedFriendRequests.length + friendRequests.length) > 0 && (
+                    <span className="dm-pending-count">
+                      {receivedFriendRequests.length + friendRequests.length}
+                    </span>
+                  )}
+                </button>
+              </div>
 
             <div className="dm-search-box">
               <Search size={16} />
@@ -7364,33 +7556,9 @@ setStatusMenuOpen(false);
 </div>
 
             <div className="dm-pending-summary dm-people-panel">
-              <div className="dm-people-tabs">
-                <button
-                  type="button"
-                  className={friendsTab === "friends" ? "active" : ""}
-                  onClick={() => setFriendsTab("friends")}
-                >
-                  <Users size={15} />
-                  <span>Znajomi</span>
-                  <span className="dm-pending-count">{friends.length}</span>
-                </button>
+              
 
-                <button
-                  type="button"
-                  className={friendsTab === "requests" ? "active" : ""}
-                  onClick={() => setFriendsTab("requests")}
-                >
-                  <UserPlus size={15} />
-                  <span>Zaproszenia</span>
-                  {(receivedFriendRequests.length + friendRequests.length) > 0 && (
-                    <span className="dm-pending-count">
-                      {receivedFriendRequests.length + friendRequests.length}
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              {friendsTab === "friends" ? (
+              {friendsTab === "conversations" ? null : friendsTab === "friends" ? (
                 <div className="dm-people-content">
                   {sortedFriends.length === 0 ? (
                     <p className="dm-friends-empty">Nie masz jeszcze znajomych.</p>
@@ -7445,9 +7613,11 @@ setStatusMenuOpen(false);
   )}
 </div>
                       </div>
+                      
                     ))
                   )}
                 </div>
+                
               ) : (
                 <div className="dm-people-content">
                   <div className="dm-request-section">
@@ -7917,10 +8087,10 @@ setStatusMenuOpen(false);
                 </button>
                 <span className="dm-info-status">{statusLabels[activeDMFriend?.status || activeDM.status || "offline"]}</span>
                 <p className="dm-info-description">
-                  {(activeDMFriend?.status || activeDM.status || "offline") === "online"
-  ? "Aktywny/a teraz"
-  : formatLastSeen(activeDM.lastSeen)}
-                </p>
+  {(activeDMFriend?.status || activeDM.status || "offline") === "online"
+    ? "Aktywny/a teraz"
+    : formatLastSeen(activeDMFriend?.lastSeen || activeDM?.lastSeen)}
+</p>
                 <p className="dm-info-description">Prywatna rozmowa w PreCORD.</p>
                 {activeDM.tag && (
                   <button type="button" className="dm-copy-id" onClick={() => copyText(activeDM.tag, "Skopiowano identyfikator!")}>
@@ -8405,7 +8575,9 @@ setStatusMenuOpen(false);
     text: dbMessage.content,
     attachment: localMessage?.attachment || null,
     replyTo: localMessage?.replyTo || null,
-    reactions: localMessage?.reactions || [],
+    reactions: Array.isArray(dbMessage.reactions)
+  ? dbMessage.reactions
+  : [],
     edited: Boolean(dbMessage.edited_at) || Boolean(localMessage?.edited),
   };
 
@@ -11473,14 +11645,17 @@ localStorage.setItem("precord_avatar", newAvatar || "");
   </button>
 </footer>
 {/* MOBILNA NAWIGACJA */}
+
+{/* MOBILNA NAWIGACJA */}
 <nav className="mobile-bottom-nav">
 
   <button
     type="button"
-    className={mobileTab === "messages" ? "active" : ""}
+    className={mobileTab === "friends" || mobileTab === "messages" ? "active" : ""}
     onClick={() => {
       setActiveNavigation("dm");
-      setMobileTab("messages");
+      setFriendsTab("conversations");
+      setMobileTab("friends");
     }}
   >
     <MessageCircle size={21} />
@@ -11503,18 +11678,6 @@ localStorage.setItem("precord_avatar", newAvatar || "");
 
   <button
     type="button"
-    className={mobileTab === "friends" ? "active" : ""}
-    onClick={() => {
-      setActiveNavigation("dm");
-      setMobileTab("friends");
-    }}
-  >
-    <Users size={21} />
-    <span>Znajomi</span>
-  </button>
-
-  <button
-    type="button"
     className={mobileTab === "profile" ? "active" : ""}
     onClick={() => setMobileTab("profile")}
   >
@@ -11523,6 +11686,7 @@ localStorage.setItem("precord_avatar", newAvatar || "");
   </button>
 
 </nav>
+
 {kickConfirmMember && (
   <div
     className="modal-overlay"

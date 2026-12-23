@@ -626,7 +626,7 @@ if (!detectedGame) {
 if (minecraftProcess) {
   detectedGame = {
     name: "Minecraft: Java Edition",
-    image: "https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/PDP-Hero_OV-Standard_16x9.jpg",
+    image: "https://gaming-cdn.com/images/products/442/616x353/minecraft-java-bedrock-edition-pc-cover.jpg?v=1787555845",
     startedAt: Date.now(),
   };
 }
