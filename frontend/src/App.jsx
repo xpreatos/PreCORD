@@ -1091,6 +1091,7 @@ useEffect(() => {
   const [serverUnreadCounts, setServerUnreadCounts] = useState({});
   const serverUnreadStorageUserRef = useRef("");
   const [onlineUserIds, setOnlineUserIds] = useState([]);
+  const [onlineUserStatuses, setOnlineUserStatuses] = useState({});
 const [authLoading, setAuthLoading] = useState(true);
 const [profileLoaded, setProfileLoaded] = useState(false);
 const [databaseMembers, setDatabaseMembers] = useState([]);
@@ -1151,41 +1152,6 @@ useEffect(() => {
 
 
 
-useEffect(() => {
-  if (!session?.user?.id) {
-    setOnlineUserIds([]);
-    return;
-  }
-
-  const presenceChannel = supabase.channel("precord-online-users", {
-    config: {
-      presence: {
-        key: session.user.id,
-      },
-    },
-  });
-
-  const updateOnlineUsers = () => {
-    const presenceState = presenceChannel.presenceState();
-    setOnlineUserIds(Object.keys(presenceState));
-  };
-
-  presenceChannel
-    .on("presence", { event: "sync" }, updateOnlineUsers)
-    .on("presence", { event: "join" }, updateOnlineUsers)
-    .on("presence", { event: "leave" }, updateOnlineUsers)
-    .subscribe(async (status) => {
-      if (status === "SUBSCRIBED") {
-        await presenceChannel.track({
-          user_id: session.user.id,
-        });
-      }
-    });
-
-  return () => {
-    supabase.removeChannel(presenceChannel);
-  };
-}, [session?.user?.id]);
 
 
 
@@ -2050,6 +2016,57 @@ const [avatar, setAvatar] = useState(
 const [userStatus, setUserStatus] = useState(
   () => localStorage.getItem("precord_status") || "online"
 );
+
+useEffect(() => {
+  if (!session?.user?.id) {
+    setOnlineUserIds([]);
+    setOnlineUserStatuses({});
+    return;
+  }
+
+  const presenceChannel = supabase.channel("precord-online-users", {
+    config: {
+      presence: {
+        key: session.user.id,
+      },
+    },
+  });
+
+  const updateOnlineUsers = () => {
+    const presenceState = presenceChannel.presenceState();
+
+    const userIds = Object.keys(presenceState);
+    const statuses = {};
+
+    Object.entries(presenceState).forEach(([userId, presences]) => {
+      const latestPresence = presences?.[presences.length - 1];
+
+      statuses[userId] = latestPresence?.status || "online";
+    });
+
+    setOnlineUserIds(userIds);
+    setOnlineUserStatuses(statuses);
+  };
+
+  presenceChannel
+    .on("presence", { event: "sync" }, updateOnlineUsers)
+    .on("presence", { event: "join" }, updateOnlineUsers)
+    .on("presence", { event: "leave" }, updateOnlineUsers)
+    .subscribe(async (status) => {
+      if (status === "SUBSCRIBED") {
+        await presenceChannel.track({
+          user_id: session.user.id,
+          status: userStatus,
+        });
+
+        updateOnlineUsers();
+      }
+    });
+
+  return () => {
+    supabase.removeChannel(presenceChannel);
+  };
+}, [session?.user?.id, userStatus]);
 const [customStatus, setCustomStatus] = useState(
   () => localStorage.getItem("precord_custom_status") || ""
 );
@@ -2935,7 +2952,57 @@ return () => {
     text: message.text,
     attachment: message.attachment,
     replyTo: message.reply_to,
+reactions: Array.isArray(message.reactions) ? message.reactions : [],
   };
+  async function toggleDMReaction(messageId, emoji) {
+  const { data: message, error: fetchError } = await supabase
+    .from("direct_messages")
+    .select("reactions")
+    .eq("id", messageId)
+    .single();
+
+  if (fetchError) {
+    console.error("Błąd pobierania reakcji DM:", fetchError);
+    showToast("Nie udało się pobrać reakcji.", "error");
+    return;
+  }
+
+  const currentReactions = Array.isArray(message.reactions)
+    ? message.reactions
+    : [];
+
+  const updatedReactions = currentReactions.includes(emoji)
+    ? currentReactions.filter((item) => item !== emoji)
+    : [...currentReactions, emoji];
+
+  const { error } = await supabase
+    .from("direct_messages")
+    .update({ reactions: updatedReactions })
+    .eq("id", messageId);
+
+  if (error) {
+    console.error("Błąd zapisywania reakcji DM:", error);
+    showToast("Nie udało się zapisać reakcji.", "error");
+    return;
+  }
+
+  setDmConversations((previous) =>
+    previous.map((conversation) =>
+      conversation.id !== activeDmId
+        ? conversation
+        : {
+            ...conversation,
+            messages: (conversation.messages || []).map((msg) =>
+              String(msg.id) === String(messageId)
+                ? { ...msg, reactions: updatedReactions }
+                : msg
+            ),
+          }
+    )
+  );
+
+  setReactionPickerOpen(null);
+}
 }
 
   async function loadMessages() {
@@ -6388,19 +6455,21 @@ async function deleteMessage(messageId) {
   showToast("Wiadomość została usunięta.", "success");
 }
 
+async function toggleDMReaction(messageId, emoji) {
+  const { data: message, error: fetchError } = await supabase
+    .from("direct_messages")
+    .select("reactions")
+    .eq("id", messageId)
+    .single();
 
-async function toggleReaction(messageId, emoji) {
-  const dbMessage = databaseMessages.find(
-    (message) => String(message.id) === String(messageId)
-  );
-
-  if (!dbMessage) {
-    showToast("Nie znaleziono wiadomości.", "error");
+  if (fetchError) {
+    console.error("Błąd pobierania reakcji DM:", fetchError);
+    showToast("Nie udało się pobrać reakcji.", "error");
     return;
   }
 
-  const currentReactions = Array.isArray(dbMessage.reactions)
-    ? dbMessage.reactions
+  const currentReactions = Array.isArray(message.reactions)
+    ? message.reactions
     : [];
 
   const updatedReactions = currentReactions.includes(emoji)
@@ -6408,26 +6477,37 @@ async function toggleReaction(messageId, emoji) {
     : [...currentReactions, emoji];
 
   const { error } = await supabase
-    .from("server_messages")
+    .from("direct_messages")
     .update({ reactions: updatedReactions })
     .eq("id", messageId);
 
   if (error) {
-    console.error("Błąd zapisywania reakcji:", error);
+    console.error("Błąd zapisywania reakcji DM:", error);
     showToast("Nie udało się zapisać reakcji.", "error");
     return;
   }
 
-  setDatabaseMessages((previous) =>
-    previous.map((message) =>
-      String(message.id) === String(messageId)
-        ? { ...message, reactions: updatedReactions }
-        : message
+  setDmConversations((previous) =>
+    previous.map((conversation) =>
+      conversation.id !== activeDmId
+        ? conversation
+        : {
+            ...conversation,
+            messages: (conversation.messages || []).map((msg) =>
+              String(msg.id) === String(messageId)
+                ? { ...msg, reactions: updatedReactions }
+                : msg
+            ),
+          }
     )
   );
 
   setReactionPickerOpen(null);
 }
+
+
+
+
 
 
   function startEditing(msg) {
@@ -6589,8 +6669,15 @@ function confirmRenameChannel() {
       description: source.description || "",
       customStatus: databaseProfile?.customStatus || databaseProfile?.custom_status || friendProfile?.customStatus || friendProfile?.custom_status || (isOwnProfile ? currentUser.customStatus || currentUser.custom_status : "") || "",
       shareActivity: source.shareActivity !== false && source.share_activity !== false,
-      activityText: source.activityText || source.activity_text || "",
-      activityImage: source.activityImage || source.activity_image || (isOwnProfile ? activityImage : "") || "",
+      activityText:
+  (isOwnProfile || onlineUserIds.includes(userId))
+    ? (source.activityText || source.activity_text || "")
+    : "",
+
+activityImage:
+  (isOwnProfile || onlineUserIds.includes(userId))
+    ? (source.activityImage || source.activity_image || (isOwnProfile ? activityImage : "") || "")
+    : "",
 status: isOwnProfile
   ? userStatus
   : onlineUserIds.includes(userId)
@@ -7902,8 +7989,50 @@ setStatusMenuOpen(false);
   </div>
 )}
                         {msg.text && msg.attachment?.type !== "server_invite" && (
-                          <p>{renderDMTextWithLinks(msg.text)}</p>
-                        )}
+  <p>{renderDMTextWithLinks(msg.text)}</p>
+)}
+
+<div className="message-reactions">
+  {(msg.reactions || []).map((emoji) => (
+    <button
+      key={emoji}
+      type="button"
+      className="reaction-button reacted"
+      onClick={() => toggleDMReaction(msg.id, emoji)}
+    >
+      {emoji} 1
+    </button>
+  ))}
+
+  <div className="reaction-picker-wrapper">
+    <button
+      type="button"
+      className="reaction-add-button"
+      title="Dodaj reakcję"
+      onClick={() =>
+        setReactionPickerOpen(
+          reactionPickerOpen === msg.id ? null : msg.id
+        )
+      }
+    >
+      <Smile size={16} />
+    </button>
+
+    {reactionPickerOpen === msg.id && (
+      <div className="reaction-picker">
+        {availableReactions.map((emoji) => (
+          <button
+            type="button"
+            key={emoji}
+            onClick={() => toggleDMReaction(msg.id, emoji)}
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+    )}
+  </div>
+</div>
                       </div>
                     </div>
                   ))}
@@ -8844,16 +8973,14 @@ const visibleMembers = serverMembers.map((member) => {
   const isMe = member.id === session?.user?.id;
   const isOnline = onlineUserIds.includes(member.id);
 
-  return {
-    ...member,
-    status: isMe
-      ? userStatus
-      : isOnline
-        ? (member.status === "offline" || member.status === "invisible"
-            ? "online"
-            : member.status)
-        : member.status,
-  };
+return {
+  ...member,
+  status: isMe
+    ? userStatus
+    : !isOnline
+      ? "offline"
+      : (onlineUserStatuses[member.id] || member.status || "online"),
+};
 });
 
 const invisibleMembers = visibleMembers.filter(
