@@ -6819,7 +6819,7 @@ if (!session) {
 
 
   return (
-        <div className={`app navigation-${settings.navigationPosition || "bottom"} ${settings.compactMode ? "compact-mode" : ""} mobile-tab-${mobileTab}`}>
+        <div className={`app navigation-${["android", "ios"].includes(Capacitor.getPlatform()) ? "bottom" : (settings.navigationPosition || "bottom")} ${settings.compactMode ? "compact-mode" : ""} mobile-tab-${mobileTab}`}>
         {Capacitor.getPlatform() === "android" && <AndroidUpdater />}
         {incomingDMCall && (
   <div className="dm-incoming-call-overlay">
@@ -9783,7 +9783,8 @@ const unassignedMembers = onlineMembers.filter((member) => {
 </div>
 </div>
 
-<div style={{ padding: "15px 0", borderBottom: "1px solid #333" }}>
+{!["android", "ios"].includes(Capacitor.getPlatform()) && (
+<div className="navigation-position-setting" style={{ padding: "15px 0", borderBottom: "1px solid #333" }}>
   <strong style={{ display: "block", fontSize: 14, marginBottom: 5 }}>
     Pozycja paska nawigacji
   </strong>
@@ -9815,6 +9816,7 @@ const unassignedMembers = onlineMembers.filter((member) => {
     <option value="bottom">Dół</option>
   </select>
 </div>
+)}
 
 
 

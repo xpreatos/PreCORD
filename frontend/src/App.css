@@ -7440,3 +7440,133 @@ select:focus {
 }
 }
 
+
+
+/* MOBILNY DYMek STATUSU PROFILU */
+@media (max-width: 768px) {
+.profile-description-bubble {
+  left: auto;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: max-content;
+  max-width: 145px;
+  padding: 7px 9px;
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+  z-index: 50;
+}
+
+  .profile-description-bubble::after {
+    left: auto;
+    right: 18px;
+  }
+}
+
+/* PRECORD - MOBILNY NAGŁÓWEK DM */
+@media (max-width: 768px) {
+  .dm-chat-header {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: center !important;
+    gap: 10px !important;
+    width: 100%;
+    height: auto !important;
+    min-height: 110px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    padding: 12px !important;
+    background: #181818;
+    position: relative;
+    z-index: 5;
+  }
+
+  .dm-chat-header .chat-title {
+    width: 100%;
+    min-width: 0;
+    flex: none;
+  }
+
+  .dm-header-info {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .dm-header-info h2 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dm-header-info span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dm-header-actions {
+    display: flex !important;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    gap: 7px;
+    box-sizing: border-box;
+  }
+
+  .dm-header-actions > button {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 !important;
+  }
+
+  .dm-message-search {
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+  }
+
+  .dm-message-search input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    font-size: 13px;
+  }
+}
+
+
+@media (max-width: 768px) {
+  .navigation-position-setting {
+    display: none !important;
+  }
+}
+
+
+
+@media (max-width: 768px) {
+  .topbar-profile .profile-description-bubble {
+    bottom: auto;
+    top: calc(100% + 10px);
+    right: 0;
+    left: auto;
+    transform: none;
+    width: max-content;
+    max-width: min(180px, calc(100vw - 100px));
+    box-sizing: border-box;
+  }
+
+  .topbar-profile .profile-description-bubble::after {
+    top: -6px;
+    right: 18px;
+    left: auto;
+    bottom: auto;
+    transform: rotate(225deg);
+  }
+}
